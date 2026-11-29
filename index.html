@@ -495,6 +495,7 @@ button.finding:hover { background: var(--raised); }
 .chip-event:hover { background: rgba(90, 162, 240, 0.24); }
 .chip-event.ev-personal { background: rgba(197, 138, 249, 0.14); color: #dcc0fb; }
 .chip-event.ev-deadline { background: var(--red-soft); color: var(--red-text); }
+.chip-event.ev-reminder { background: var(--amber-soft); color: var(--amber); }
 .chip-time { font-weight: 500; flex: none; }
 .chip-repeat, .chip-follow { padding-left: 5px; background: transparent; border: 1px dashed var(--border-strong); color: var(--text-3); }
 .chip-follow { color: var(--accent); border-color: rgba(90, 162, 240, 0.4); }
@@ -748,6 +749,23 @@ button.finding:hover { background: var(--raised); }
   .chat-turn:last-child { animation: zt-rise var(--base) var(--ease-out); }
 }
 
+/* ---------- Add and delete (version 4) ---------- */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.th-actions { width: 1%; }
+.del-btn { color: var(--text-3); }
+.del-btn:hover, .del-btn:focus-visible { color: var(--red-text); background: var(--red-soft); }
+.td-actions .del-btn { margin-left: 4px; vertical-align: middle; }
+/* The delete column stays at the right edge when a wide table scrolls (phones). */
+.data-table th.th-actions, .data-table td.td-actions { position: sticky; right: 0; background: var(--panel); }
+.data-table tbody tr:hover td.td-actions { background: #18181b; }
+.data-table td.td-actions { box-shadow: -8px 0 8px -8px rgba(0, 0, 0, 0.6); }
+.trow .c-task .del-btn { flex: none; }
+.add-row-btn { flex: none; height: 24px; }
+.note-row { display: flex; align-items: center; gap: 2px; }
+.note-row .note-item { flex: 1; }
+.data-table tr.is-past td { opacity: 0.6; }
+.view-sheets .toolbar-end { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
 /* ---------- Narrow screens ---------- */
 @media (max-width: 1180px) {
   .span-4, .span-5, .span-6, .span-7, .span-8 { grid-column: span 12; }
@@ -788,6 +806,8 @@ button.finding:hover { background: var(--raised); }
   .tcell.c-due { border-right: 0; }
   .due-extra, .hide-narrow, .meta-recur { display: none; }
   .open-btn { opacity: 1; }
+  .del-btn.icon-btn-sm { width: 32px; height: 32px; }
+  .trow .c-task .open-btn + .del-btn { margin-left: 2px; }
   .open-btn span { display: none; }
   .status-cell { font-size: 11.5px; }
   .search-wrap { width: 100%; }
@@ -1006,6 +1026,7 @@ const EVENT_TYPES = [
   { id: 'event', label: 'Event' },
   { id: 'deadline', label: 'Key date' },
   { id: 'personal', label: 'Personal' },
+  { id: 'reminder', label: 'Reminder' },
 ];
 
 // The person who makes the changes on this device. Used for the activity history only.
@@ -2474,237 +2495,150 @@ function salesDaily(state, today, days, ownerId) {
   return out;
 }
 
-// ---- core/seed.js ----
-// Sample data for the demo: a small marketing practice with 2 people.
-// All dates are relative to `today`, so the demo always looks current.
+// ---- core/cleanup.js ----
+// Start state and sample-data cleanup (version 4, 29 Nov 2026).
+// Earlier versions put sample records in the browser on the first visit. Zulfadli saw only those records.
+// This module gives the empty start state, and removes the sample records one time from data saved by an earlier version.
+// Records that the user made (any id that is not a sample id) stay.
 
 
 
+/** The ids of the sample clients, groups and people in core/seed.js. */
+const SAMPLE_CLIENTS = ['c_glow', 'c_fitlab', 'c_kopi', 'c_batik', 'c_nasi'];
+const SAMPLE_GROUPS = ['g_client', 'g_content', 'g_admin'];
+const SAMPLE_ID = /^(t|l|e|i|x|a|n|s)_seed\d+$/;
 
-function seedState(today) {
+/** The state for a new tracker: the 2 people, 1 empty group, no records. */
+function startState() {
   const st = emptyState();
-  st.settings.workspaceName = 'Zul Marketing';
+  st.settings.workspaceName = 'Aluna';
+  st.settings.currency = 'RM';
   st.people = [
     { id: 'p_zul', name: 'Zulfadli', email: '', color: 0, photo: '' },
     { id: 'p_bro', name: 'Zulfizwan', email: '', color: 1, photo: '' },
   ];
   st.settings.meId = 'p_zul';
-  st.groups = [
-    { id: 'g_client', name: 'Client campaigns', color: 0, order: 1, collapsed: false },
-    { id: 'g_content', name: 'Content and social', color: 2, order: 2, collapsed: false },
-    { id: 'g_admin', name: 'Admin and finance', color: 3, order: 3, collapsed: false },
-  ];
-
-  const D = (n) => addDays(today, n);
-  const iso = (dateStr, hour) => dateStr + 'T' + (hour < 10 ? '0' + hour : hour) + ':00:00.000Z';
-  let order = 0;
-  let sid = 0;
-  const subs = (list) => list.map((x) => ({ id: 's_seed' + ++sid, title: x[0], done: !!x[1] }));
-  const T = (f) => {
-    const t = makeTask(Object.assign({ id: 't_seed' + ++order, order, itemId: String(1000 + order) }, f));
-    t.createdAt = iso(f.created || D(-10), 9);
-    t.updatedAt = t.createdAt;
-    delete t.created;
-    t.history = [{ at: t.createdAt, by: t.ownerId, what: 'Task created' }];
-    if (t.status === 'in_progress' || t.status === 'stuck') t.history.push({ at: iso(addDays(t.createdAt.slice(0, 10), 1), 10), by: t.ownerId, what: 'Status: Not started to In progress' });
-    if (t.status === 'stuck' && t.stuckSince) t.history.push({ at: iso(t.stuckSince, 11), by: t.ownerId, what: 'Status: In progress to Stuck' });
-    if (t.status === 'done') {
-      t.completedOn = f.completedOn || t.due || today;
-      t.completedAt = iso(t.completedOn, 17);
-      t.history.push({ at: t.completedAt, by: t.ownerId, what: 'Status: In progress to Completed' });
-    }
-    if (t.recur) {
-      t.seriesId = t.seriesId || t.id;
-      if (t.due) t.recur.anchorDay = t.recur.anchorDay || parts(t.due).d;
-    }
-    st.tasks.push(t);
-    return t;
-  };
-  const lapse = (task, kind, reason, note, date, daysLate) =>
-    st.lapses.push({ id: 'l_seed' + (st.lapses.length + 1), taskId: task.id, taskTitle: task.title, ownerId: task.ownerId, groupId: task.groupId, kind, reason, note, date, daysLate: daysLate || 0 });
-
-  // ---- Open work: client campaigns ----
-  T({ groupId: 'g_client', title: 'Hari Raya campaign plan - Kedai Kopi Aman', status: 'in_progress', ownerId: 'p_zul', due: D(2), priority: 'high', created: D(-9), remarks: 'Client wants 3 concepts. Budget cap $1,200.', subtasks: subs([['Collect last year results', 1], ['Draft 3 concepts', 1], ['Media budget split', 0], ['Send deck to client', 0]]) });
-  const stuck1 = T({ groupId: 'g_client', title: 'Meta ads creative - Glow Skincare launch', status: 'stuck', ownerId: 'p_zul', due: D(-3), followUp: D(0), priority: 'high', created: D(-14), stuckSince: D(-5), remarks: 'Waiting for product photos from client. Chased on WhatsApp twice.', subtasks: subs([['Write ad copy (3 versions)', 1], ['Get product photos', 0], ['Design 4 creatives', 0], ['Upload to Ads Manager', 0]]) });
-  lapse(stuck1, 'stuck', 'waiting_client', 'Client has not sent the product photos.', D(-5));
-  T({ groupId: 'g_client', title: 'Monthly performance report - Glow Skincare', status: 'not_started', ownerId: 'p_zul', due: D(5), priority: 'medium', created: D(-4), recur: { freq: 'monthly', interval: 1 }, remarks: 'Use the Looker template.', subtasks: subs([['Export Meta and Google data', 0], ['Write 5 key findings', 0], ['Send PDF to client', 0]]) });
-  T({ groupId: 'g_client', title: 'Landing page copy - Fitlab 30-day challenge', status: 'in_progress', ownerId: 'p_bro', due: D(1), priority: 'medium', created: D(-6), remarks: 'Tone: direct, no hype.', subtasks: subs([['Headline options', 1], ['Body copy', 1], ['FAQ section', 0]]) });
-  T({ groupId: 'g_client', title: 'Google Ads keyword review - Fitlab', status: 'not_started', ownerId: 'p_zul', due: D(-1), priority: 'medium', created: D(-8), remarks: '' });
-  const stuck2 = T({ groupId: 'g_client', title: 'Influencer shortlist - Kedai Kopi Aman', status: 'stuck', ownerId: 'p_bro', due: D(4), followUp: D(1), priority: 'low', created: D(-7), stuckSince: D(-2), remarks: 'Rate cards not received from 2 of 5 creators.' });
-  lapse(stuck2, 'stuck', 'waiting_other', 'Two creators did not send rate cards.', D(-2));
-  T({ groupId: 'g_client', title: 'Proposal - Rumah Batik rebrand', status: 'not_started', ownerId: 'p_zul', due: D(9), priority: 'high', created: D(-2), remarks: 'Discovery call done. Send by Friday next week.', subtasks: subs([['Scope and timeline', 0], ['Pricing', 0], ['Case studies page', 0]]) });
-
-  // ---- Open work: content and social ----
-  T({ groupId: 'g_content', title: 'Weekly content calendar', status: 'in_progress', ownerId: 'p_zul', due: D(0), priority: 'medium', created: D(-6), recur: { freq: 'weekly', interval: 1 }, remarks: 'IG, TikTok, LinkedIn.', subtasks: subs([['Pick 5 topics', 1], ['Write captions', 1], ['Schedule posts', 0]]) });
-  T({ groupId: 'g_content', title: 'Edit TikTok batch (6 videos)', status: 'in_progress', ownerId: 'p_bro', due: D(3), priority: 'medium', created: D(-5), remarks: '', subtasks: subs([['Rough cut', 1], ['Captions', 0], ['Thumbnails', 0]]) });
-  T({ groupId: 'g_content', title: 'Case study article - Fitlab results', status: 'not_started', ownerId: 'p_zul', due: D(12), priority: 'low', created: D(-3), remarks: 'Need client approval for the numbers.' });
-  T({ groupId: 'g_content', title: 'Newsletter - December issue', status: 'not_started', ownerId: 'p_zul', due: D(7), priority: 'medium', created: D(-1), recur: { freq: 'monthly', interval: 1 }, remarks: '' });
-  const slip = T({ groupId: 'g_content', title: 'Update portfolio page with 2 new projects', status: 'not_started', ownerId: 'p_bro', due: D(-6), priority: 'low', created: D(-20), remarks: 'Keeps slipping. Block 1 hour.' });
-  slip.history.push({ at: iso(D(-15), 18), by: 'p_bro', what: 'Due date moved: ' + D(-14) + ' to ' + D(-10) });
-  slip.history.push({ at: iso(D(-10), 18), by: 'p_bro', what: 'Due date moved: ' + D(-10) + ' to ' + D(-6) });
-
-  // ---- Open work: admin and finance (recurring) ----
-  const thisMonth = startOfMonth(today);
-  const p = parts(today);
-  const dayThisOrNext = (day) => {
-    const cand = ymd(p.y, p.m, Math.min(day, parts(endOfMonth(today)).d));
-    return cand >= today ? cand : addMonths(cand, 1, day);
-  };
-  T({ groupId: 'g_admin', title: 'Send client invoices', status: 'not_started', ownerId: 'p_zul', due: dayThisOrNext(28), priority: 'high', created: thisMonth, recur: { freq: 'monthly', interval: 1 }, remarks: 'Glow, Fitlab, Kedai Kopi Aman.', subtasks: subs([['Glow Skincare', 0], ['Fitlab', 0], ['Kedai Kopi Aman', 0]]) });
-  T({ groupId: 'g_admin', title: 'Pay freelancer salary', status: 'not_started', ownerId: 'p_zul', due: endOfMonth(today), priority: 'high', created: thisMonth, recur: { freq: 'monthly', interval: 1, anchorDay: 31 }, remarks: 'Video editor and designer.' });
-  T({ groupId: 'g_admin', title: 'Update commission tracker', status: 'not_started', ownerId: 'p_bro', due: D(2), priority: 'medium', created: D(-5), recur: { freq: 'weekly', interval: 1 }, remarks: 'Sheet: referrals and closed deals.' });
-  T({ groupId: 'g_admin', title: 'Pay bills: Canva, Adobe, Meta Verified', status: 'not_started', ownerId: 'p_zul', due: dayThisOrNext(5), priority: 'medium', created: thisMonth, recur: { freq: 'monthly', interval: 1 }, remarks: 'About $95 per month in total.' });
-  T({ groupId: 'g_admin', title: 'Chase overdue payment - Rumah Batik deposit', status: 'in_progress', ownerId: 'p_zul', due: D(-2), followUp: D(0), priority: 'high', created: D(-12), remarks: 'Invoice sent 2 weeks ago. Second reminder sent.' });
-  T({ groupId: 'g_admin', title: 'Renew domain and hosting', status: 'not_started', ownerId: 'p_bro', due: D(20), priority: 'low', created: D(-2), recur: { freq: 'yearly', interval: 1 }, remarks: '' });
-
-  // ---- History: completed work in the last 5 weeks (some late) ----
-  const hist = [
-    // title, group, owner, created, due, completedOn, lapse reason (when late), note
-    ['Brand guide - Kedai Kopi Aman', 'g_client', 'p_zul', -34, -27, -27],
-    ['Q4 media plan - Glow Skincare', 'g_client', 'p_zul', -33, -25, -22, 'waiting_client', 'Client changed the budget after sign-off.'],
-    ['Photo shoot brief - Fitlab', 'g_client', 'p_bro', -31, -26, -26],
-    ['Weekly content calendar', 'g_content', 'p_zul', -34, -28, -28],
-    ['Edit Reels batch (5 videos)', 'g_content', 'p_bro', -30, -24, -21, 'underestimated', 'Colour grade took 2 extra days.'],
-    ['Send client invoices', 'g_admin', 'p_zul', -32, -27, -27],
-    ['Weekly content calendar', 'g_content', 'p_zul', -27, -21, -21],
-    ['Competitor ad audit - Glow Skincare', 'g_client', 'p_zul', -26, -20, -20],
-    ['Update commission tracker', 'g_admin', 'p_bro', -26, -19, -18, 'forgot', 'No reminder was set.'],
-    ['Email sequence - Fitlab challenge', 'g_client', 'p_zul', -24, -17, -14, 'overloaded', 'Three client deadlines in the same week.'],
-    ['Weekly content calendar', 'g_content', 'p_zul', -20, -14, -14],
-    ['LinkedIn carousel - 5 ad mistakes', 'g_content', 'p_zul', -19, -13, -13],
-    ['Pay bills: Canva, Adobe, Meta Verified', 'g_admin', 'p_zul', -22, -15, -15],
-    ['Client onboarding form - Rumah Batik', 'g_client', 'p_bro', -18, -12, -12],
-    ['Ad copy refresh - Kedai Kopi Aman', 'g_client', 'p_zul', -17, -11, -9, 'waiting_client', 'Approval came 2 days late.'],
-    ['Update commission tracker', 'g_admin', 'p_bro', -16, -12, -12],
-    ['Weekly content calendar', 'g_content', 'p_zul', -13, -7, -7],
-    ['TikTok hooks research', 'g_content', 'p_bro', -12, -8, -8],
-    ['Monthly performance report - Glow Skincare', 'g_client', 'p_zul', -14, -9, -7, 'underestimated', 'Data export from Meta failed twice.'],
-    ['Discovery call notes - Rumah Batik', 'g_client', 'p_zul', -9, -6, -6],
-    ['Update commission tracker', 'g_admin', 'p_bro', -9, -5, -5],
-    ['Giveaway mechanics - Kedai Kopi Aman', 'g_client', 'p_bro', -10, -4, -3, 'waiting_client', 'Prize list was confirmed late.'],
-    ['Thumbnail templates', 'g_content', 'p_bro', -8, -3, -3],
-    ['Pixel and conversion check - Fitlab', 'g_client', 'p_zul', -6, -2, -2],
-    ['Client check-in call - Glow Skincare', 'g_client', 'p_zul', -5, -1, -1],
-    ['Reply to 3 new leads', 'g_admin', 'p_zul', -2, -1, 0, 'overloaded', 'Was at a full-day shoot.'],
-  ];
-  hist.forEach((h) => {
-    const t = T({ groupId: h[1], title: h[0], status: 'done', ownerId: h[2], created: D(h[3]), due: D(h[4]), completedOn: D(h[5]), priority: 'medium' });
-    if (h[6]) lapse(t, 'late', h[6], h[7] || '', D(h[5]), h[5] - h[4]);
-  });
-
-  // ---- Calendar events ----
-  const E = (f) => st.events.push(makeEvent(Object.assign({ id: 'e_seed' + (st.events.length + 1) }, f)));
-  E({ title: 'Client call - Glow Skincare', date: D(1), start: '10:00', end: '10:45', type: 'meeting', ownerId: 'p_zul', notes: 'Agenda: photos, launch date.' });
-  E({ title: 'Shoot day - Fitlab studio', date: D(3), start: '09:00', end: '17:00', type: 'event', ownerId: '', notes: 'Bring both cameras.' });
-  E({ title: 'Pitch - Rumah Batik', date: D(8), start: '14:30', end: '15:30', type: 'meeting', ownerId: 'p_zul', notes: '' });
-  E({ title: 'Networking night - Marketing SG', date: D(6), start: '19:00', end: '21:00', type: 'event', ownerId: 'p_zul', notes: '' });
-  E({ title: 'Glow Skincare launch day', date: D(13), start: '', end: '', type: 'deadline', ownerId: '', notes: '' });
-  E({ title: 'Weekly planning, Zulfadli and Zulfizwan', date: D(0), start: '09:30', end: '10:00', type: 'meeting', ownerId: '', notes: '' });
-  E({ title: 'Dentist', date: D(5), start: '16:00', end: '17:00', type: 'personal', ownerId: 'p_zul', notes: '' });
-
-  // Some tasks are shared by both people.
-  st.tasks.forEach((t) => {
-    if (['Send client invoices', 'Hari Raya campaign plan - Kedai Kopi Aman', 'Edit TikTok batch (6 videos)', 'Weekly content calendar'].indexOf(t.title) !== -1 && t.status !== 'done') t.alsoIds = [t.ownerId === 'p_zul' ? 'p_bro' : 'p_zul'];
-  });
-
-  // ---- Clients ----
-  st.clients = [
-    { id: 'c_glow', name: 'Glow Skincare', contact: 'Aisyah Rahman', email: '', phone: '', status: 'active', notes: 'Monthly retainer. Launch in 2 weeks. Likes short WhatsApp updates.', color: 4, createdAt: iso(D(-170), 9) },
-    { id: 'c_fitlab', name: 'Fitlab', contact: 'Daniel Tan', email: '', phone: '', status: 'active', notes: 'Retainer since 3 months ago. Decides fast. Pays on time.', color: 3, createdAt: iso(D(-100), 9) },
-    { id: 'c_kopi', name: 'Kedai Kopi Aman', contact: 'Pak Aman', email: '', phone: '', status: 'active', notes: 'Project work, not a retainer. Budget is tight. Call, do not email.', color: 2, createdAt: iso(D(-140), 9) },
-    { id: 'c_batik', name: 'Rumah Batik', contact: 'Farah Idris', email: '', phone: '', status: 'lead', notes: 'Rebrand lead. Discovery call done. Deposit invoice is a draft.', color: 1, createdAt: iso(D(-14), 9) },
-    { id: 'c_nasi', name: 'Warung Nasi Lemak Co', contact: 'Hakim', email: '', phone: '', status: 'past', notes: 'One-time menu shoot. Ask again before Ramadan.', color: 5, createdAt: iso(D(-200), 9) },
-  ];
-  const clientOf = [
-    ['Glow', 'c_glow'],
-    ['Fitlab', 'c_fitlab'],
-    ['Kedai Kopi Aman', 'c_kopi'],
-    ['Rumah Batik', 'c_batik'],
-  ];
-  st.tasks.forEach((t) => {
-    const hit = clientOf.find((x) => t.title.indexOf(x[0]) !== -1);
-    t.clientId = hit ? hit[1] : '';
-  });
-
-  // ---- Invoices ----
-  let invNo = 0;
-  const INV = (f) => {
-    invNo++;
-    const n = String(invNo);
-    st.invoices.push({ id: 'i_seed' + invNo, number: 'INV-' + '0000'.slice(n.length) + n, clientId: f.clientId, title: f.title, issueDate: f.issue, dueDate: addDays(f.issue, 14), status: f.status, items: f.items.map((x) => ({ desc: x[0], qty: x[1], rate: x[2] })), notes: f.notes || '', paidOn: f.paidOn || '', createdAt: iso(f.issue, 9) });
-  };
-  for (let k = 5; k >= 1; k--) {
-    const d0 = addMonths(D(-10), -k);
-    INV({ clientId: 'c_glow', title: 'Monthly retainer', issue: d0, status: 'paid', paidOn: addDays(d0, 8), items: [['Social media management', 1, 1400], ['Paid ads management', 1, 400]] });
-    if (k <= 3) INV({ clientId: 'c_fitlab', title: 'Monthly retainer', issue: addDays(d0, 2), status: 'paid', paidOn: addDays(d0, 7), items: [['Content and ads retainer', 1, 1200]] });
-    if (k === 4 || k === 2) INV({ clientId: 'c_kopi', title: k === 4 ? 'Brand guide' : 'Ad copy and giveaway', issue: addDays(d0, 5), status: 'paid', paidOn: addDays(d0, 16), items: [[k === 4 ? 'Brand guide' : 'Ad copy refresh', 1, k === 4 ? 950 : 500], ['Design hours', k === 4 ? 4 : 3, 60]] });
-    if (k === 5) INV({ clientId: 'c_nasi', title: 'Menu photo shoot', issue: addDays(d0, 3), status: 'paid', paidOn: addDays(d0, 6), items: [['Half-day shoot', 1, 600]] });
-  }
-  INV({ clientId: 'c_glow', title: 'Monthly retainer', issue: D(-11), status: 'paid', paidOn: D(-2), items: [['Social media management', 1, 1400], ['Paid ads management', 1, 400]] });
-  INV({ clientId: 'c_fitlab', title: 'Monthly retainer', issue: D(-12), status: 'paid', paidOn: D(-4), items: [['Content and ads retainer', 1, 1200]] });
-  INV({ clientId: 'c_glow', title: 'Launch ads top-up', issue: D(-3), status: 'sent', items: [['Extra ad creative set', 1, 400]] });
-  INV({ clientId: 'c_kopi', title: 'Hari Raya campaign, part 1', issue: D(-25), status: 'sent', items: [['Campaign concepts', 1, 650], ['Design hours', 5, 60]], notes: 'Second reminder sent by WhatsApp.' });
-  INV({ clientId: 'c_batik', title: 'Rebrand deposit (50%)', issue: D(0), status: 'draft', items: [['Rebrand project deposit', 1, 1500]] });
-
-  // ---- Expenses ----
-  let expNo = 0;
-  const EXP = (date, category, vendor, amount, clientId, note) => {
-    if (date > today) return;
-    expNo++;
-    st.expenses.push({ id: 'x_seed' + expNo, date, category, vendor, amount, clientId: clientId || '', note: note || '', createdAt: iso(date, 10) });
-  };
-  for (let k = 5; k >= 0; k--) {
-    const soft = addMonths(D(-18), -k);
-    EXP(soft, 'software', 'Canva Pro', 18, '', '');
-    EXP(soft, 'software', 'Adobe Creative Cloud', 62, '', '');
-    EXP(addDays(soft, 1), 'software', 'Meta Verified', 15, '', '');
-    const ads = addMonths(D(-9), -k);
-    EXP(ads, 'ads', 'Meta Ads', 380 + ((k * 37) % 140), 'c_glow', 'Paid from own card, billed in the retainer');
-    if (k <= 3) EXP(addDays(ads, 1), 'ads', 'Google Ads', 240 + ((k * 23) % 70), 'c_fitlab', '');
-    const pay = addMonths(D(-4), -k);
-    EXP(pay, 'freelancer', 'Video editor', 600, '', 'Monthly');
-    EXP(pay, 'freelancer', 'Designer', k % 2 ? 450 : 380, '', 'By the hour');
-    if (k === 4 || k === 1) EXP(addDays(pay, 3), 'production', 'Studio rental', 180, k === 4 ? 'c_kopi' : 'c_fitlab', 'Half day');
-    if (k % 2 === 0) EXP(addDays(pay, 6), 'travel', 'Grab and client lunch', 46 + k * 4, '', '');
-  }
-  EXP(D(-1), 'admin', 'ACRA filing fee', 60, '', 'Yearly');
-
-  // ---- Notes ----
-  const NOTE = (id, title, body, clientId, pinned, at) => st.notes.push(makeNote({ id, title, body, clientId: clientId || '', pinned: !!pinned, createdAt: iso(at, 9), updatedAt: iso(at, 15) }));
-  NOTE('n_seed1', 'Glow launch call - action items', 'Call with Aisyah.\n\n- Product photos come this week. Ask again on the next call.\n- Launch date stays. No more scope changes after sign-off.\n- She wants 1 weekly update by WhatsApp, on Friday.\n\nNext: send the ad creative plan after the photos arrive.', 'c_glow', true, D(-1));
-  NOTE('n_seed2', 'Pricing rules for 2027', 'Retainer starts at $1,200.\nProject work: 50% deposit before the start.\nRush work (less than 5 days): +25%.\nAd spend is paid by the client card, not mine.', '', true, D(-6));
-  NOTE('n_seed3', 'Content ideas - December', '1. Year in review carousel (3 client wins)\n2. "5 ad mistakes" part 2\n3. Behind the scenes of the Fitlab shoot\n4. New year offer for 2 new retainer clients', '', false, D(-3));
-  NOTE('n_seed4', 'Rumah Batik - discovery notes', 'Family business, 2 shops. Wants a younger look but keeps the heritage story.\nDecision maker: Farah. Budget about $3,000.\nCompetitors named: 2 online batik brands.\nSend the proposal before the pitch meeting.', 'c_batik', false, D(-2));
-
-  // ---- Ads tracker: one entry for each campaign for each week ----
-  let adNo = 0;
-  const AD = (date, campaign, platform, clientId, ownerId, spend, leads, clicks, sales) => {
-    if (date > today) return;
-    adNo++;
-    st.ads.push({ id: 'a_seed' + adNo, date, campaign, platform, clientId, ownerId, spend, leads, clicks, sales, note: '', createdAt: iso(date, 18) });
-  };
-  for (let w = 7; w >= 0; w--) {
-    const d0 = D(-7 * w - 1);
-    AD(d0, 'Glow launch - lead form', 'meta', 'c_glow', 'p_zul', 120 + ((w * 17) % 45), 14 + ((w * 5) % 9), 310 + ((w * 41) % 120), 2 + (w % 3));
-    AD(d0, 'Fitlab 30-day challenge', 'meta', 'c_fitlab', 'p_zul', 80 + ((w * 13) % 30), 9 + ((w * 3) % 6), 190 + ((w * 29) % 80), 1 + (w % 2));
-    if (w <= 5) AD(addDays(d0, 1), 'Fitlab search ads', 'google', 'c_fitlab', 'p_bro', 60 + ((w * 11) % 25), 4 + (w % 4), 95 + ((w * 19) % 40), w % 2);
-    if (w <= 2) AD(addDays(d0, 2), 'Kopi Aman Raya promo', 'meta', 'c_kopi', 'p_bro', 40 + w * 10, 6 + w * 2, 150 + w * 30, 1);
-  }
-
-  // ---- Sales tracker: a daily tally for each person ----
-  for (let i = 62; i >= 0; i--) {
-    const date = D(-i);
-    ['p_zul', 'p_bro'].forEach((pid, k) => {
-      const leads = (i * 7 + k * 3) % 6 + (k === 0 ? 2 : 1);
-      const contacted = Math.max(0, leads - ((i + k) % 3));
-      const booked = Math.min(contacted, (i + 2 * k) % 4);
-      const closed = Math.min(booked, (i + k) % 3 === 0 ? 1 + (i % 2) : (i % 5 === 0 ? 1 : 0));
-      if (i === 0 && k === 1) return; // the second person has no entry today yet
-      st.sales.push({ id: salesDayId(date, pid), date, ownerId: pid, leads, contacted, booked, closed, value: closed * (k === 0 ? 450 : 280), note: '' });
-    });
-  }
-
+  st.groups = [{ id: 'g_tasks', name: 'Tasks', color: 0, order: 1, collapsed: false }];
   return st;
+}
+
+function isSampleId(id) {
+  return SAMPLE_ID.test(String(id || ''));
+}
+
+/** True when the state still holds records from the sample data. */
+function hasSampleData(st) {
+  if (!st) return false;
+  const lists = ['tasks', 'events', 'lapses', 'invoices', 'expenses', 'notes', 'ads'];
+  if (lists.some((k) => (st[k] || []).some((r) => isSampleId(r.id)))) return true;
+  return (st.clients || []).some((c) => SAMPLE_CLIENTS.indexOf(c.id) !== -1);
+}
+
+/**
+ * Remove the sample records. Records that the user made stay.
+ * - Tasks: a sample task, and the next copies of a sample repeating task, go.
+ * - Sales tally: the sample data filled every day of the 2 months before the first visit, under the same ids that the
+ *   tap buttons use. A tap before this update only changed a sample count, so all tally days go.
+ * - Sample groups go only when no task of the user is in them. The 2 people stay (they are real).
+ * - Links from the user's records to a removed client are cleared.
+ */
+function removeSampleData(st) {
+  const next = Object.assign({}, st);
+  const goneTask = {};
+  next.tasks = (st.tasks || []).filter((t) => {
+    const sample = isSampleId(t.id) || isSampleId(t.seriesId);
+    if (sample) goneTask[t.id] = true;
+    return !sample;
+  });
+  next.lapses = (st.lapses || []).filter((l) => !isSampleId(l.id) && !goneTask[l.taskId]);
+  ['events', 'invoices', 'expenses', 'notes', 'ads'].forEach((k) => {
+    next[k] = (st[k] || []).filter((r) => !isSampleId(r.id));
+  });
+  next.sales = [];
+  next.clients = (st.clients || []).filter((c) => SAMPLE_CLIENTS.indexOf(c.id) === -1);
+  const goneClient = {};
+  SAMPLE_CLIENTS.forEach((id) => (goneClient[id] = !next.clients.some((c) => c.id === id)));
+  const unlink = (r) => (r.clientId && goneClient[r.clientId] ? Object.assign({}, r, { clientId: '' }) : r);
+  ['tasks', 'invoices', 'expenses', 'notes', 'ads'].forEach((k) => (next[k] = next[k].map(unlink)));
+  next.groups = (st.groups || []).filter((g) => SAMPLE_GROUPS.indexOf(g.id) === -1 || next.tasks.some((t) => t.groupId === g.id));
+  if (!next.groups.length) next.groups = startState().groups;
+  const s = Object.assign({}, st.settings);
+  if (s.workspaceName === 'Zul Marketing') s.workspaceName = 'Aluna';
+  if (s.currency === '$') s.currency = 'RM';
+  next.settings = s;
+  return next;
+}
+
+// ---------- Sheets screen ----------
+
+/** The cells of the 2 sample sheets, as [row, column, value or formula]. */
+const SAMPLE_SHEETS = {
+  commission: [
+    ['Commission tracker'],
+    ['Month', 'Client', 'Deal', 'Deal value ($)', 'Rate', 'Commission ($)'],
+    ['Nov 2026', 'Glow Skincare', 'Launch campaign', 4800, 0.1, '=D3*E3'],
+    ['Nov 2026', 'Fitlab', '30-day challenge', 3200, 0.1, '=D4*E4'],
+    ['Nov 2026', 'Kedai Kopi Aman', 'Hari Raya campaign', 1200, 0.08, '=D5*E5'],
+    ['Dec 2026', 'Rumah Batik', 'Rebrand (proposal)', 6500, 0.1, '=D6*E6'],
+    ['', '', 'Total', '=SUM(D3:D6)', '', '=SUM(F3:F6)'],
+  ],
+  bills: [
+    ['Monthly bills'],
+    ['Item', 'Amount ($)', 'Due day'],
+    ['Canva Pro', 18, 5],
+    ['Adobe Creative Cloud', 62, 5],
+    ['Meta Verified', 15, 5],
+    ['Freelancer: video editor', 600, 30],
+    ['Freelancer: designer', 450, 30],
+    ['Total', '=SUM(B3:B7)', ''],
+  ],
+};
+
+function cellKeys(cellData) {
+  const out = {};
+  Object.keys(cellData || {}).forEach((r) => {
+    const row = cellData[r] || {};
+    Object.keys(row).forEach((c) => {
+      const cell = row[c] || {};
+      const val = cell.f ? cell.f : cell.v;
+      if (val === undefined || val === null || val === '') return;
+      out[r + ',' + c] = String(val);
+    });
+  });
+  return out;
+}
+
+function sampleKeys(rows) {
+  const out = {};
+  rows.forEach((row, r) =>
+    row.forEach((v, c) => {
+      if (v !== '') out[r + ',' + c] = String(v);
+    })
+  );
+  return out;
+}
+
+function sameKeys(a, b) {
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
+}
+
+/**
+ * Remove the sample sheets from a saved workbook when the user did not change them.
+ * Returns the cleaned workbook, or null when no sheet of the user is left.
+ */
+function removeSampleSheets(book) {
+  if (!book || !book.sheets) return null;
+  const keep = (book.sheetOrder || Object.keys(book.sheets)).filter((id) => {
+    const sh = book.sheets[id];
+    if (!sh) return false;
+    const sample = SAMPLE_SHEETS[id];
+    return !(sample && sameKeys(cellKeys(sh.cellData), sampleKeys(sample)));
+  });
+  if (!keep.length) return null;
+  const sheets = {};
+  keep.forEach((id) => (sheets[id] = book.sheets[id]));
+  return Object.assign({}, book, { sheetOrder: keep, sheets });
 }
 
 // ---- src/dom.js ----
@@ -2843,6 +2777,9 @@ function initials(name) {
 
 const LS_STATE = 'zt.state.v1';
 const LS_UI = 'zt.ui.v1';
+const LS_SHEET_BOOK = 'zt.book.v1';
+// Set after the one-time removal of the sample data (version 4). It is not set again, so later records are safe.
+const LS_CLEAN = 'zt.clean.v4';
 
 /** Data that the Google backend puts in the page. Empty in the demo. */
 function readBoot() {
@@ -3152,12 +3089,21 @@ function startStore() {
       loaded = null;
     }
   }
+  const firstRunOfV4 = !lsGet(LS_CLEAN);
   if (loaded && (loaded.tasks.length || loaded.people.length || loaded.groups.length)) {
     app.state = loaded;
     app.sync.status = 'saved';
+    if (firstRunOfV4 && hasSampleData(loaded)) {
+      app.state = sanitizeState(removeSampleData(loaded));
+      saveLocal();
+    }
   } else {
-    app.state = seedState(today());
+    app.state = startState();
     saveLocal();
+  }
+  if (firstRunOfV4) {
+    cleanSampleBook();
+    lsSet(LS_CLEAN, new Date().toISOString());
   }
   // Keep 2 tabs on the same device in step.
   window.addEventListener('storage', (ev) => {
@@ -3174,9 +3120,17 @@ function startStore() {
   return Promise.resolve();
 }
 
-/** Demo only: put the sample data back. */
-function resetToSample() {
-  commit(seedState(today()), { noUndo: true });
+/** One time: take the sample sheets out of the saved workbook of the Sheets screen. */
+function cleanSampleBook() {
+  const raw = lsGet(LS_SHEET_BOOK);
+  if (!raw) return;
+  try {
+    const book = removeSampleSheets(JSON.parse(raw));
+    if (book) lsSet(LS_SHEET_BOOK, JSON.stringify(book));
+    else window.localStorage.removeItem(LS_SHEET_BOOK);
+  } catch (e) {
+    /* keep a workbook that does not parse */
+  }
 }
 
 /** Replace all data with an imported backup. */
@@ -3759,7 +3713,9 @@ function openNewTask(preset) {
   const p = preset || {};
   const st = app.state;
   if (!st.groups.length) {
-    toast('Add a group first.');
+    // No group yet: make one, so a task can always be added from the Tasks screen.
+    commit(Object.assign({}, st, { groups: [{ id: newId('g'), name: 'Tasks', color: 0, order: 1, collapsed: false }] }));
+    openNewTask(preset);
     return;
   }
   const draft = { title: '', groupId: p.groupId || st.groups[0].id, ownerId: p.ownerId !== undefined ? p.ownerId : meId(), due: p.due || '', priority: 'medium', recur: null, remarks: '' };
@@ -3816,6 +3772,38 @@ function removeTask(taskId) {
   }, true);
 }
 
+// ---------- Delete with a confirm prompt ----------
+
+/**
+ * Ask "Delete ...?" and run onYes after a yes.
+ * fromModal: true when the question comes from an edit window. A yes then closes that window too.
+ */
+function confirmDelete(title, message, onYes, fromModal) {
+  confirmModal(title, message, 'Delete', () => {
+    onYes();
+    if (fromModal) closeModal();
+  }, true);
+}
+
+/** A trash button for one row of a list. The click does not open the row. */
+function deleteButton(label, onclick) {
+  return h(
+    'button',
+    {
+      class: 'icon-btn icon-btn-sm del-btn',
+      type: 'button',
+      title: label,
+      'aria-label': label,
+      onclick: (e) => {
+        e.stopPropagation();
+        onclick();
+      },
+      onkeydown: (e) => e.stopPropagation(),
+    },
+    icon('trash', 14)
+  );
+}
+
 function openTask(taskId) {
   closePopover();
   setUi({ drawerTaskId: taskId });
@@ -3823,10 +3811,10 @@ function openTask(taskId) {
 
 // ---------- Events (meetings and other calendar items) ----------
 
-function openEventModal(eventId, presetDate) {
+function openEventModal(eventId, presetDate, presetType) {
   const st = app.state;
   const existing = eventId ? st.events.find((e) => e.id === eventId) : null;
-  const ev = existing || { title: '', date: presetDate || today(), start: '', end: '', type: 'meeting', ownerId: '', notes: '' };
+  const ev = existing || { title: '', date: presetDate || today(), start: '', end: '', type: presetType || 'meeting', ownerId: presetType === 'reminder' ? meId() : '', notes: '' };
   const title = h('input', { class: 'input', type: 'text', value: ev.title, placeholder: 'Example: Client call', 'data-autofocus': '', 'aria-label': 'Event name' });
   const err = h('p', { class: 'field-err', hidden: true }, 'Enter a name and a date.');
   const date = h('input', { class: 'input', type: 'date', value: ev.date, 'aria-label': 'Date' });
@@ -3853,19 +3841,22 @@ function openEventModal(eventId, presetDate) {
     toast(existing ? 'Event saved.' : 'Event added for ' + fmtLong(date.value) + '.');
     return true;
   };
-  const actions = [{ label: 'Cancel' }, { label: existing ? 'Save' : 'Add event', kind: 'primary', onclick: save }];
+  const actions = [{ label: 'Cancel' }, { label: existing ? 'Save' : ev.type === 'reminder' ? 'Add reminder' : 'Add event', kind: 'primary', onclick: save }];
   if (existing)
     actions.unshift({
       label: 'Delete',
       kind: 'danger',
       onclick: () => {
-        commit(deleteEvent(app.state, existing.id), { undoable: true });
-        toast('Event deleted.', { label: 'Undo', onclick: undo });
+        confirmDelete(existing.type === 'reminder' ? 'Delete this reminder?' : 'Delete this event?', '"' + existing.title + '" will be deleted.', () => {
+          commit(deleteEvent(app.state, existing.id), { undoable: true });
+          toast('Event deleted.', { label: 'Undo', onclick: undo });
+        }, true);
+        return false;
       },
     });
   const calLinks = existing ? calendarLinks(existing) : null;
   openModal({
-    title: existing ? 'Edit event' : 'New event',
+    title: existing ? (existing.type === 'reminder' ? 'Edit reminder' : 'Edit event') : ev.type === 'reminder' ? 'New reminder' : 'New event',
     body: [
       h('div', { class: 'field' }, h('label', { class: 'field-label' }, 'Name'), title, err),
       h('div', { class: 'field-row' }, h('div', { class: 'field' }, h('label', { class: 'field-label' }, 'Date'), date), h('div', { class: 'field' }, h('label', { class: 'field-label' }, 'Type'), type)),
@@ -4390,7 +4381,7 @@ function tasksToolbar(td) {
     f.special
       ? h('button', { class: 'filter-tag', type: 'button', onclick: () => setFilter({ special: '' }), 'aria-label': 'Remove filter ' + SPECIAL_LABEL[f.special] }, SPECIAL_LABEL[f.special], icon('x', 13))
       : null,
-    h('div', { class: 'toolbar-end' }, h('button', { class: 'btn', type: 'button', onclick: addGroup }, icon('plus', 15), 'New group'))
+    h('div', { class: 'toolbar-end' }, h('button', { class: 'btn', type: 'button', onclick: addGroup }, icon('plus', 15), 'Add group'), h('button', { class: 'btn btn-primary btn-add-task', type: 'button', onclick: () => openNewTask({}) }, icon('plus', 15), 'Add task'))
   );
 }
 
@@ -4569,7 +4560,8 @@ function taskRow(task, td) {
       }),
       prog.total ? h('button', { class: 'meta-chip' + (prog.done === prog.total ? ' is-full' : ''), type: 'button', title: prog.done + ' of ' + prog.total + ' subtasks done', onclick: toggle }, icon('subtask', 12), prog.done + '/' + prog.total) : null,
       task.recur ? h('span', { class: 'meta-chip meta-recur', title: 'Repeats: ' + recurText(task) }, icon('repeat', 12), h('span', { class: 'hide-narrow' }, recurText(task))) : null,
-      h('button', { class: 'open-btn', type: 'button', 'aria-label': 'Open details of ' + task.title, onclick: () => openTask(task.id) }, icon('open', 13), h('span', null, 'Open'))
+      h('button', { class: 'open-btn', type: 'button', 'aria-label': 'Open details of ' + task.title, onclick: () => openTask(task.id) }, icon('open', 13), h('span', null, 'Open')),
+      deleteButton('Delete task ' + task.title, () => removeTask(task.id))
     ),
     h(
       'div',
@@ -4688,28 +4680,34 @@ function groupBlock(g, tasks, td, filtering) {
     h('div', { class: 'tcell c-remarks', role: 'columnheader' }, 'Remarks'),
     h('div', { class: 'tcell c-id', role: 'columnheader' }, 'Item ID')
   );
+  // Type a name and press Enter or the Add button. With no name, the Add button opens the full "New task" window.
+  const quickAdd = (input) => {
+    const v = input.value.trim();
+    if (!v) {
+      openNewTask({ groupId: g.id || undefined });
+      return;
+    }
+    input.value = '';
+    commit(addTask(app.state, { title: v, groupId: g.id || (app.state.groups[0] && app.state.groups[0].id) || '', ownerId: meId() }).state, { undoable: true });
+    toast('Task added.');
+  };
+  const addInput = h('input', {
+    class: 'cell-input',
+    type: 'text',
+    placeholder: 'New task',
+    enterkeyhint: 'done',
+    'data-fk': 'add-' + g.id,
+    'aria-label': 'New task name for ' + g.name,
+    onkeydown: (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      if (e.target.value.trim()) quickAdd(e.target);
+    },
+  });
   const addRow = h(
     'div',
     { class: 'trow add-row' },
-    h(
-      'div',
-      { class: 'tcell c-task' },
-      icon('plus', 14),
-      h('input', {
-        class: 'cell-input',
-        type: 'text',
-        placeholder: 'Add task',
-        'data-fk': 'add-' + g.id,
-        'aria-label': 'Add task to ' + g.name,
-        onkeydown: (e) => {
-          if (e.key !== 'Enter') return;
-          const v = e.target.value.trim();
-          if (!v) return;
-          e.target.value = '';
-          commit(addTask(app.state, { title: v, groupId: g.id, ownerId: meId() }).state, { undoable: true });
-        },
-      })
-    ),
+    h('div', { class: 'tcell c-task' }, icon('plus', 14), addInput, h('button', { class: 'btn btn-sm add-row-btn', type: 'button', 'aria-label': 'Add task to ' + g.name, onclick: () => quickAdd(addInput) }, icon('plus', 13), 'Add')),
     h('div', { class: 'tcell c-owner' }),
     h('div', { class: 'tcell c-status' }, statusBar(tasks)),
     h('div', { class: 'tcell c-due' }),
@@ -5768,6 +5766,51 @@ function validEmail(v) {
 
 // ---------- Reminders ----------
 
+function deleteReminder(id) {
+  const e = app.state.events.find((x) => x.id === id);
+  if (!e) return;
+  confirmDelete('Delete this reminder?', '"' + e.title + '" on ' + fmtLong(e.date) + ' will be deleted.', () => {
+    commit(deleteEvent(app.state, id), { undoable: true });
+    toast('Reminder deleted', { label: 'Undo', onclick: undo });
+  });
+}
+
+/** The list of reminders: calendar items of the type "Reminder". They show in the Calendar and in the morning email of that day. */
+function remindersCard(td) {
+  const y = parts(td).y;
+  const list = app.state.events.filter((e) => e.type === 'reminder').sort((a, b) => (a.date + (a.start || '') < b.date + (b.start || '') ? -1 : 1));
+  const next = list.filter((e) => e.date >= td);
+  const past = list.filter((e) => e.date < td).reverse();
+  const row = (e) => {
+    const who = findPerson(e.ownerId);
+    return h(
+      'tr',
+      { class: 'is-click' + (e.date < td ? ' is-past' : ''), tabindex: 0, role: 'button', 'aria-label': 'Edit reminder ' + e.title, onclick: () => openEventModal(e.id), onkeydown: (ev) => { if (ev.key === 'Enter') openEventModal(e.id); } },
+      h('td', { class: 'num nowrap' + (e.date < td ? ' cell-muted' : '') }, e.date === td ? 'Today' : fmtShort(e.date, y), e.start ? h('span', { class: 'cell-muted' }, ' ' + e.start) : null),
+      h('td', { class: 'cell-strong cell-clip' }, e.title),
+      h('td', { class: 'cell-muted' }, who ? who.name : 'Everyone'),
+      h('td', { class: 'td-actions' }, deleteButton('Delete reminder ' + e.title, () => deleteReminder(e.id)))
+    );
+  };
+  return h(
+    'section',
+    { class: 'card card-flush span-12' },
+    h('header', { class: 'card-head card-head-pad' }, h('div', null, h('h2', { class: 'card-title' }, 'Your reminders'), h('p', { class: 'card-sub' }, 'A reminder shows in the Calendar, and in the morning email of its day')), h('button', { class: 'btn btn-primary', type: 'button', onclick: () => openEventModal('', td, 'reminder') }, icon('plus', 15), 'Add reminder')),
+    list.length
+      ? h(
+          'div',
+          { class: 'table-scroll' },
+          h(
+            'table',
+            { class: 'data-table' },
+            h('thead', null, h('tr', null, h('th', null, 'Date'), h('th', null, 'Reminder'), h('th', null, 'For'), h('th', { class: 'th-actions' }, h('span', { class: 'sr-only' }, 'Delete')))),
+            h('tbody', null, next.map(row), past.map(row))
+          )
+        )
+      : h('div', { class: 'empty empty-sm' }, h('p', null, 'No reminders yet. Add one, for example "Pay the rent" or "Call the supplier"'))
+  );
+}
+
 function viewReminders() {
   const st = app.state;
   const s = st.settings;
@@ -5824,6 +5867,7 @@ function viewReminders() {
   return h(
     'div',
     { class: 'view view-remind' },
+    h('div', { class: 'grid' }, remindersCard(td)),
     statusCard,
     h(
       'div',
@@ -6207,9 +6251,9 @@ function importBackup() {
 }
 
 function startEmpty() {
-  confirmModal('Remove all records and start empty?', 'All tasks, events, clients, invoices, expenses, notes and recorded reasons will be deleted. People, groups and settings stay. Save a backup first if you need the data.', 'Remove all', () => {
+  confirmModal('Delete all records?', 'All tasks, events, reminders, clients, invoices, expenses, notes, ad results, sales tallies and recorded reasons will be deleted. People, groups and settings stay. Save a backup first if you need the data.', 'Delete all', () => {
     const st = app.state;
-    commit(Object.assign({}, st, { tasks: [], events: [], lapses: [], clients: [], invoices: [], expenses: [], notes: [] }), { noUndo: true });
+    commit(Object.assign({}, st, { tasks: [], events: [], lapses: [], clients: [], invoices: [], expenses: [], notes: [], ads: [], sales: [] }), { noUndo: true });
     toast('The tracker is empty. Add your first task.');
     setUi({ route: 'tasks' });
   }, true);
@@ -6378,10 +6422,7 @@ function viewSettings() {
         h('header', { class: 'card-head' }, h('div', null, h('h2', { class: 'card-title' }, 'Data'), h('p', { class: 'card-sub' }, google ? 'The data is in your Google Sheet. You own it.' : 'Demo mode: the data is in this browser only.'))),
         h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('span', { class: 'set-label' }, 'Backup file'), h('p', { class: 'set-hint' }, 'All tasks, events, people and reasons in 1 file.')), h('div', { class: 'btn-row' }, h('button', { class: 'btn btn-sm', type: 'button', onclick: exportBackup }, icon('download', 14), 'Save backup'), h('button', { class: 'btn btn-sm', type: 'button', onclick: importBackup }, icon('upload', 14), 'Import'))),
         h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('span', { class: 'set-label' }, 'Tasks as a spreadsheet'), h('p', { class: 'set-hint' }, 'A CSV file that opens in Excel or Google Sheets.')), h('button', { class: 'btn btn-sm', type: 'button', onclick: exportTasksCsv }, icon('download', 14), 'Export CSV')),
-        h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('span', { class: 'set-label' }, 'Start with an empty tracker'), h('p', { class: 'set-hint' }, 'Remove the sample records and add your own.')), h('button', { class: 'btn btn-sm btn-danger-ghost', type: 'button', onclick: startEmpty }, 'Remove all records')),
-        google
-          ? null
-          : h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('span', { class: 'set-label' }, 'Sample data'), h('p', { class: 'set-hint' }, 'Put the sample marketing tasks back.')), h('button', { class: 'btn btn-sm', type: 'button', onclick: () => confirmModal('Load the sample data again?', 'The sample data replaces all data in this browser.', 'Load sample data', () => { resetToSample(); toast('Sample data loaded.'); }, true) }, 'Load sample data')),
+        h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('span', { class: 'set-label' }, 'Delete all records'), h('p', { class: 'set-hint' }, 'Start again with an empty tracker. Save a backup first.')), h('button', { class: 'btn btn-sm btn-danger-ghost', type: 'button', onclick: startEmpty }, 'Delete all records')),
         h('h3', { class: 'set-sub' }, 'Connection'),
         h('p', { class: 'set-hint set-foot' }, google ? 'Connected to Google. Changes save to the Sheet, and the other person sees them in less than 1 minute.' : app.memoryOnly ? 'This browser does not let the page save data. Changes are lost when you close the page.' : 'Not connected. To share with another person and to get the morning email, the tracker must be installed on a Google Sheet. The setup guide has the steps.'),
         h('p', { class: 'set-hint set-foot' }, 'Task Tracker v0.1')
@@ -6428,6 +6469,20 @@ function removeFrom(key, id, label) {
 }
 
 // ---------- Clients ----------
+
+/** Ask, then delete a client. The records of the client stay, without a client name. */
+function deleteClient(clientId) {
+  const c = findClient(clientId);
+  if (!c) return;
+  const cur = app.state;
+  const used = cur.tasks.filter((t) => t.clientId === c.id).length + cur.invoices.filter((v) => v.clientId === c.id).length + cur.expenses.filter((x) => x.clientId === c.id).length;
+  confirmDelete('Delete ' + c.name + '?', used ? 'Tasks, invoices and expenses of this client stay, without a client name.' : 'This client has no tasks, invoices or expenses.', () => {
+    const now = app.state;
+    const unlink = (r) => (r.clientId === c.id ? Object.assign({}, r, { clientId: '' }) : r);
+    commit(Object.assign({}, now, { clients: now.clients.filter((x) => x.id !== c.id), tasks: now.tasks.map(unlink), invoices: now.invoices.map(unlink), expenses: now.expenses.map(unlink), notes: now.notes.map(unlink), ads: now.ads.map(unlink) }), { undoable: true });
+    toast('Client deleted', { label: 'Undo', onclick: undo });
+  });
+}
 
 function openClientModal(clientId) {
   const st = app.state;
@@ -6519,16 +6574,8 @@ function openClientModal(clientId) {
       label: 'Delete',
       kind: 'danger',
       onclick: () => {
-        const cur = app.state;
-        const used = cur.tasks.filter((t) => t.clientId === existing.id).length + cur.invoices.filter((v) => v.clientId === existing.id).length + cur.expenses.filter((x) => x.clientId === existing.id).length;
         // This dialog closes first. The question opens after it.
-        setTimeout(() => {
-          confirmModal('Delete ' + existing.name + '?', used ? 'Tasks, invoices and expenses of this client stay, without a client name.' : 'This client has no tasks, invoices or expenses.', 'Delete client', () => {
-            const now = app.state;
-            commit(Object.assign({}, now, { clients: now.clients.filter((x) => x.id !== existing.id), tasks: now.tasks.map((t) => (t.clientId === existing.id ? Object.assign({}, t, { clientId: '' }) : t)), invoices: now.invoices.map((v) => (v.clientId === existing.id ? Object.assign({}, v, { clientId: '' }) : v)), expenses: now.expenses.map((x) => (x.clientId === existing.id ? Object.assign({}, x, { clientId: '' }) : x)), notes: now.notes.map((n) => (n.clientId === existing.id ? Object.assign({}, n, { clientId: '' }) : n)) }), { undoable: true });
-            toast('Client deleted', { label: 'Undo', onclick: undo });
-          }, true);
-        }, 0);
+        setTimeout(() => deleteClient(existing.id), 0);
         return true;
       },
     });
@@ -6562,7 +6609,7 @@ function viewClients() {
         h('button', { class: 'seg-btn' + (!f.clientStatus ? ' is-on' : ''), type: 'button', 'aria-pressed': !f.clientStatus ? 'true' : 'false', onclick: () => setF({ clientStatus: '' }) }, 'All', h('span', { class: 'seg-count' }, stats.length)),
         CLIENT_STATUS.map((x) => h('button', { class: 'seg-btn' + (f.clientStatus === x.id ? ' is-on' : ''), type: 'button', 'aria-pressed': f.clientStatus === x.id ? 'true' : 'false', onclick: () => setF({ clientStatus: f.clientStatus === x.id ? '' : x.id }) }, x.label, h('span', { class: 'seg-count' }, stats.filter((s) => s.client.status === x.id).length)))
       ),
-      h('div', { class: 'toolbar-end' }, h('button', { class: 'btn', type: 'button', onclick: () => openClientModal('') }, icon('plus', 15), 'New client'))
+      h('div', { class: 'toolbar-end' }, h('button', { class: 'btn', type: 'button', onclick: () => openClientModal('') }, icon('plus', 15), 'Add client'))
     ),
     !st.clients.length
       ? h('div', { class: 'empty' }, h('p', null, 'No clients yet. Add a client, then link tasks, invoices and costs to it'), h('button', { class: 'btn btn-primary', type: 'button', onclick: () => openClientModal('') }, 'Add the first client'))
@@ -6577,7 +6624,7 @@ function viewClients() {
               h(
                 'table',
                 { class: 'data-table' },
-                h('thead', null, h('tr', null, h('th', null, 'Client'), h('th', null, 'Status'), h('th', { class: 'th-num' }, 'Open tasks'), h('th', { class: 'th-num' }, 'Revenue, 12 months'), h('th', null, 'Share'), h('th', { class: 'th-num' }, 'Not paid yet'), h('th', { class: 'th-num' }, 'Return'), h('th', null, 'Last activity'))),
+                h('thead', null, h('tr', null, h('th', null, 'Client'), h('th', null, 'Status'), h('th', { class: 'th-num' }, 'Open tasks'), h('th', { class: 'th-num' }, 'Revenue, 12 months'), h('th', null, 'Share'), h('th', { class: 'th-num' }, 'Not paid yet'), h('th', { class: 'th-num' }, 'Return'), h('th', null, 'Last activity'), h('th', { class: 'th-actions' }, h('span', { class: 'sr-only' }, 'Delete')))),
                 h(
                   'tbody',
                   null,
@@ -6592,7 +6639,8 @@ function viewClients() {
                       h('td', null, h('span', { class: 'sharebar', title: total ? Math.round((s.revenue / total) * 100) + '% of revenue' : '' }, h('span', { style: { width: (total ? Math.round((s.revenue / total) * 100) : 0) + '%' } }))),
                       h('td', { class: 'td-num num' + (s.overdueInvoices ? ' is-bad' : '') }, s.outstanding ? money(s.outstanding, sym, true) : '-'),
                       h('td', { class: 'td-num num' }, s.roi === null ? '-' : s.roi + '%'),
-                      h('td', { class: 'num nowrap cell-muted' }, s.lastActivity ? fmtShort(s.lastActivity, y) : '-')
+                      h('td', { class: 'num nowrap cell-muted' }, s.lastActivity ? fmtShort(s.lastActivity, y) : '-'),
+                      h('td', { class: 'td-actions' }, deleteButton('Delete client ' + s.client.name, () => deleteClient(s.client.id)))
                     )
                   )
                 )
@@ -6604,6 +6652,12 @@ function viewClients() {
 }
 
 // ---------- Invoices ----------
+
+function deleteInvoice(id, fromModal) {
+  const inv = app.state.invoices.find((v) => v.id === id);
+  if (!inv) return;
+  confirmDelete('Delete invoice ' + inv.number + '?', (inv.title ? '"' + inv.title + '" ' : 'This invoice ') + 'will be deleted. A paid invoice also leaves the revenue numbers.', () => removeFrom('invoices', id, 'Invoice ' + inv.number), fromModal);
+}
 
 function setInvoiceStatus(id, status) {
   const inv = app.state.invoices.find((v) => v.id === id);
@@ -6722,7 +6776,7 @@ function openInvoiceModal(invoiceId, presetClientId) {
     const items = readItems().filter((it) => it.desc || it.rate);
     if (!number.value.trim()) return 'Enter the invoice number';
     if (st.invoices.some((v) => v.number === number.value.trim() && (!existing || v.id !== existing.id))) return 'This invoice number is in use';
-    if (!client.value) return 'Select a client';
+    if (!client.value) return app.state.clients.length ? 'Select a client' : 'Add a client first: open Clients, then Add client';
     if (!items.length) return 'Add 1 line or more';
     if (items.some((it) => it.qty < 0 || it.rate < 0)) return 'A quantity or a rate is below zero';
     if (!isDateStr(issue.value)) return 'Enter the issue date';
@@ -6750,8 +6804,8 @@ function openInvoiceModal(invoiceId, presetClientId) {
       label: 'Delete',
       kind: 'danger',
       onclick: () => {
-        removeFrom('invoices', existing.id, 'Invoice ' + existing.number);
-        return true;
+        deleteInvoice(existing.id, true);
+        return false;
       },
     });
   openModal({
@@ -6803,7 +6857,7 @@ function viewInvoices() {
         states.map((s) => h('button', { class: 'seg-btn' + (f.invState === s ? ' is-on' : ''), type: 'button', 'aria-pressed': f.invState === s ? 'true' : 'false', onclick: () => setF({ invState: f.invState === s ? '' : s }) }, h('span', { class: 'inv-dot inv-' + s }), INVOICE_STATE_LABEL[s], h('span', { class: 'seg-count' }, all.filter((v) => invoiceState(v, td) === s).length)))
       ),
       clientSelect(f.invClient, (v) => setF({ invClient: v }), 'All clients', 'select-sm'),
-      h('div', { class: 'toolbar-end' }, h('button', { class: 'btn', type: 'button', onclick: () => openInvoiceModal('') }, icon('plus', 15), 'New invoice'))
+      h('div', { class: 'toolbar-end' }, h('button', { class: 'btn', type: 'button', onclick: () => openInvoiceModal('') }, icon('plus', 15), 'Add invoice'))
     ),
     !st.invoices.length
       ? h('div', { class: 'empty' }, h('p', null, 'No invoices yet. An invoice that is paid counts as revenue on the dashboard'), h('button', { class: 'btn btn-primary', type: 'button', onclick: () => openInvoiceModal('') }, 'Make the first invoice'))
@@ -6835,7 +6889,7 @@ function viewInvoices() {
                       h('td', { class: 'num nowrap' + (state === 'overdue' ? ' is-bad' : ' cell-muted') }, v.dueDate ? fmtShort(v.dueDate, y) : '-'),
                       h('td', { class: 'td-num num' }, money(invoiceTotal(v), sym)),
                       h('td', null, h('button', { class: 'state-btn', type: 'button', 'aria-haspopup': 'menu', 'aria-label': 'Status: ' + INVOICE_STATE_LABEL[state] + '. Change', onclick: (e) => invoiceStatusMenu(e.currentTarget, v) }, h('span', { class: 'inv-dot inv-' + state }), INVOICE_STATE_LABEL[state], v.status === 'paid' && v.paidOn ? h('span', { class: 'cell-muted num' }, fmtShort(v.paidOn, y)) : null)),
-                      h('td', { class: 'td-actions' }, h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: () => openInvoicePreview(v) }, 'Preview'))
+                      h('td', { class: 'td-actions' }, h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: () => openInvoicePreview(v) }, 'Preview'), deleteButton('Delete invoice ' + v.number, () => deleteInvoice(v.id)))
                     );
                   })
                 )
@@ -6847,6 +6901,12 @@ function viewInvoices() {
 }
 
 // ---------- Expenses ----------
+
+function deleteExpense(id, fromModal) {
+  const x = app.state.expenses.find((r) => r.id === id);
+  if (!x) return;
+  confirmDelete('Delete this expense?', x.vendor + ', ' + money(x.amount, currencySymbol()) + ' on ' + fmtLong(x.date) + ', will be deleted.', () => removeFrom('expenses', id, 'Expense'), fromModal);
+}
 
 function openExpenseModal(expenseId, preset) {
   const st = app.state;
@@ -6881,8 +6941,8 @@ function openExpenseModal(expenseId, preset) {
       label: 'Delete',
       kind: 'danger',
       onclick: () => {
-        removeFrom('expenses', existing.id, 'Expense');
-        return true;
+        deleteExpense(existing.id, true);
+        return false;
       },
     });
   openModal({
@@ -6935,7 +6995,7 @@ function viewExpenses() {
       { class: 'toolbar' },
       h('select', { class: 'input select-sm', 'aria-label': 'Month', onchange: (e) => setF({ expMonth: e.target.value }) }, monthOpts.map((o) => h('option', { value: o.id, selected: sel === o.id }, o.label)), h('option', { value: 'all', selected: sel === 'all' }, 'All months')),
       h('select', { class: 'input select-sm', 'aria-label': 'Category', onchange: (e) => setF({ expCat: e.target.value }) }, h('option', { value: '', selected: !f.expCat }, 'All categories'), EXPENSE_CATS.map((c) => h('option', { value: c.id, selected: f.expCat === c.id }, c.label))),
-      h('div', { class: 'toolbar-end' }, h('button', { class: 'btn', type: 'button', onclick: () => openExpenseModal('') }, icon('plus', 15), 'Log expense'))
+      h('div', { class: 'toolbar-end' }, h('button', { class: 'btn', type: 'button', onclick: () => openExpenseModal('') }, icon('plus', 15), 'Add expense'))
     ),
     h(
       'div',
@@ -6950,16 +7010,16 @@ function viewExpenses() {
               h(
                 'table',
                 { class: 'data-table' },
-                h('thead', null, h('tr', null, h('th', null, 'Date'), h('th', null, 'Paid to'), h('th', null, 'Category'), h('th', null, 'Client'), h('th', null, 'Note'), h('th', { class: 'th-num' }, 'Amount'))),
+                h('thead', null, h('tr', null, h('th', null, 'Date'), h('th', null, 'Paid to'), h('th', null, 'Category'), h('th', null, 'Client'), h('th', null, 'Note'), h('th', { class: 'th-num' }, 'Amount'), h('th', { class: 'th-actions' }, h('span', { class: 'sr-only' }, 'Delete')))),
                 h(
                   'tbody',
                   null,
                   rows.map((x) => {
                     const c = findClient(x.clientId);
-                    return h('tr', { class: 'is-click', tabindex: 0, role: 'button', 'aria-label': 'Edit expense ' + x.vendor, onclick: () => openExpenseModal(x.id), onkeydown: (e) => { if (e.key === 'Enter') openExpenseModal(x.id); } }, h('td', { class: 'num nowrap cell-muted' }, fmtShort(x.date, y)), h('td', { class: 'cell-strong' }, x.vendor), h('td', null, catLabel(x.category)), h('td', null, c ? h('span', { class: 'cell-main' }, clientDot(c), c.name) : h('span', { class: 'cell-muted' }, '-')), h('td', { class: 'cell-clip cell-muted' }, x.note), h('td', { class: 'td-num num' }, money(x.amount, sym)));
+                    return h('tr', { class: 'is-click', tabindex: 0, role: 'button', 'aria-label': 'Edit expense ' + x.vendor, onclick: () => openExpenseModal(x.id), onkeydown: (e) => { if (e.key === 'Enter') openExpenseModal(x.id); } }, h('td', { class: 'num nowrap cell-muted' }, fmtShort(x.date, y)), h('td', { class: 'cell-strong' }, x.vendor), h('td', null, catLabel(x.category)), h('td', null, c ? h('span', { class: 'cell-main' }, clientDot(c), c.name) : h('span', { class: 'cell-muted' }, '-')), h('td', { class: 'cell-clip cell-muted' }, x.note), h('td', { class: 'td-num num' }, money(x.amount, sym)), h('td', { class: 'td-actions' }, deleteButton('Delete expense ' + x.vendor, () => deleteExpense(x.id))));
                   })
                 ),
-                h('tfoot', null, h('tr', null, h('td', { colspan: 5 }, rows.length + (rows.length === 1 ? ' expense' : ' expenses')), h('td', { class: 'td-num num' }, money(total, sym))))
+                h('tfoot', null, h('tr', null, h('td', { colspan: 5 }, rows.length + (rows.length === 1 ? ' expense' : ' expenses')), h('td', { class: 'td-num num' }, money(total, sym)), h('td', null)))
               )
             )
           : h('div', { class: 'empty empty-sm' }, h('p', null, st.expenses.length ? 'No expenses in this selection' : 'No expenses yet. Log each cost, and the dashboard shows the profit'), h('button', { class: 'btn', type: 'button', onclick: () => openExpenseModal('') }, 'Log an expense'))
@@ -7004,6 +7064,18 @@ function addNote(preset) {
   }, 120);
 }
 
+function deleteNote(id) {
+  const n = app.state.notes.find((x) => x.id === id);
+  if (!n) return;
+  confirmDelete('Delete this note?', '"' + (n.title || 'Untitled note') + '" will be deleted.', () => {
+    const cur = app.state;
+    commit(Object.assign({}, cur, { notes: cur.notes.filter((x) => x.id !== id) }), { undoable: true });
+    if (app.ui.noteId === id) app.ui.noteId = '';
+    app.ui.noteOpen = false;
+    toast('Note deleted', { label: 'Undo', onclick: undo });
+  });
+}
+
 function sortedNotes(st, q) {
   const s = (q || '').toLowerCase();
   return st.notes
@@ -7025,7 +7097,7 @@ function viewNotes() {
       'div',
       { class: 'notes-list-head' },
       h('div', { class: 'search-wrap' }, icon('search', 15), h('input', { class: 'input search-input', type: 'search', placeholder: 'Search notes', value: app.ui.noteSearch || '', 'data-fk': 'note-search', 'aria-label': 'Search notes', oninput: (e) => setUi({ noteSearch: e.target.value }) })),
-      h('button', { class: 'btn', type: 'button', onclick: () => addNote({}) }, icon('plus', 15), 'New note')
+      h('button', { class: 'btn', type: 'button', onclick: () => addNote({}) }, icon('plus', 15), 'Add note')
     ),
     list.length
       ? h(
@@ -7034,11 +7106,16 @@ function viewNotes() {
           list.map((n) => {
             const c = findClient(n.clientId);
             return h(
-              'button',
-              { class: 'note-item' + (current && current.id === n.id ? ' is-on' : ''), type: 'button', 'aria-current': current && current.id === n.id ? 'true' : null, onclick: () => setUi({ noteId: n.id, noteOpen: true }) },
-              h('span', { class: 'note-item-title' }, n.pinned ? icon('flag', 12, 'note-pin') : null, n.title || 'Untitled note'),
-              h('span', { class: 'note-item-body' }, n.body.replace(/\s+/g, ' ').slice(0, 90) || 'No text yet'),
-              h('span', { class: 'note-item-meta' }, c ? h('span', { class: 'cell-main' }, clientDot(c), c.name) : null, h('span', { class: 'num' }, timeAgo(n.updatedAt, nowMs, td)))
+              'div',
+              { class: 'note-row' },
+              h(
+                'button',
+                { class: 'note-item' + (current && current.id === n.id ? ' is-on' : ''), type: 'button', 'aria-current': current && current.id === n.id ? 'true' : null, onclick: () => setUi({ noteId: n.id, noteOpen: true }) },
+                h('span', { class: 'note-item-title' }, n.pinned ? icon('flag', 12, 'note-pin') : null, n.title || 'Untitled note'),
+                h('span', { class: 'note-item-body' }, n.body.replace(/\s+/g, ' ').slice(0, 90) || 'No text yet'),
+                h('span', { class: 'note-item-meta' }, c ? h('span', { class: 'cell-main' }, clientDot(c), c.name) : null, h('span', { class: 'num' }, timeAgo(n.updatedAt, nowMs, td)))
+              ),
+              deleteButton('Delete note ' + (n.title || 'Untitled note'), () => deleteNote(n.id))
             );
           })
         )
@@ -7056,23 +7133,7 @@ function viewNotes() {
           clientSelect(current.clientId, (v) => patchNote(current.id, { clientId: v }), 'No client', 'select-sm'),
           h('button', { class: 'btn btn-sm' + (current.pinned ? ' is-active' : ''), type: 'button', 'aria-pressed': current.pinned ? 'true' : 'false', onclick: () => patchNote(current.id, { pinned: !current.pinned }) }, icon('flag', 13), current.pinned ? 'Pinned' : 'Pin'),
           h('span', { class: 'note-saved num' }, 'Saved ' + timeAgo(current.updatedAt, nowMs, td)),
-          h(
-            'button',
-            {
-              class: 'icon-btn',
-              type: 'button',
-              'aria-label': 'Delete this note',
-              title: 'Delete this note',
-              onclick: () =>
-                confirmModal('Delete this note?', '"' + (current.title || 'Untitled note') + '" will be deleted.', 'Delete note', () => {
-                  const cur = app.state;
-                  commit(Object.assign({}, cur, { notes: cur.notes.filter((n) => n.id !== current.id) }), { undoable: true });
-                  app.ui.noteId = '';
-                  toast('Note deleted', { label: 'Undo', onclick: undo });
-                }, true),
-            },
-            icon('trash', 15)
-          )
+          h('button', { class: 'btn btn-sm btn-danger-ghost', type: 'button', onclick: () => deleteNote(current.id) }, icon('trash', 13), 'Delete')
         ),
         h('input', {
           class: 'note-title',
@@ -7226,6 +7287,29 @@ function trackTile(o) {
   );
 }
 
+function deleteAd(id, fromModal) {
+  const a = app.state.ads.find((x) => x.id === id);
+  if (!a) return;
+  confirmDelete('Delete these ad results?', '"' + a.campaign + '" of ' + fmtLong(a.date) + ' will be deleted.', () => {
+    const cur = app.state;
+    commit(Object.assign({}, cur, { ads: cur.ads.filter((x) => x.id !== id) }), { undoable: true });
+    toast('Ad results deleted', { label: 'Undo', onclick: undo });
+  }, fromModal);
+}
+
+/** Ask, then delete the tally of one day. In "My view" only my tally goes; in "See all" the tally of everyone goes. */
+function deleteSalesDay(date) {
+  const owner = scopeOwner();
+  const who = findPerson(owner);
+  const hit = (d) => d.date === date && (!owner || d.ownerId === owner);
+  if (!app.state.sales.some(hit)) return;
+  confirmDelete('Clear the tally of ' + fmtLong(date) + '?', 'The leads, contacted, booked, closed, sales value and note of ' + (who ? who.name : 'everyone') + ' for this day will be deleted.', () => {
+    const cur = app.state;
+    commit(Object.assign({}, cur, { sales: cur.sales.filter((d) => !hit(d)) }), { undoable: true });
+    toast('Tally cleared', { label: 'Undo', onclick: undo });
+  });
+}
+
 function scopeNote() {
   const who = findPerson(scopeOwner());
   return app.ui.scope === 'all' || !who ? 'Everyone' : who.name;
@@ -7286,10 +7370,8 @@ function openAdModal(adId) {
       label: 'Delete',
       kind: 'danger',
       onclick: () => {
-        const cur = app.state;
-        commit(Object.assign({}, cur, { ads: cur.ads.filter((x) => x.id !== existing.id) }), { undoable: true });
-        toast('Ad results deleted', { label: 'Undo', onclick: undo });
-        return true;
+        deleteAd(existing.id, true);
+        return false;
       },
     });
   openModal({
@@ -7350,7 +7432,7 @@ function viewAds() {
       h('select', { class: 'input select-sm', 'aria-label': 'Month', onchange: (e) => setF({ month: e.target.value }) }, monthOpts.map((o) => h('option', { value: o.id, selected: sel === o.id }, o.label)), h('option', { value: 'all', selected: sel === 'all' }, 'All months')),
       h('select', { class: 'input select-sm', 'aria-label': 'Platform', onchange: (e) => setF({ platform: e.target.value }) }, h('option', { value: '', selected: !f.platform }, 'All platforms'), AD_PLATFORMS.map((p) => h('option', { value: p.id, selected: f.platform === p.id }, p.label))),
       h('span', { class: 'scope-note' }, 'Showing: ' + scopeNote()),
-      h('div', { class: 'toolbar-end' }, h('button', { class: 'btn', type: 'button', onclick: () => openAdModal('') }, icon('plus', 15), 'Log ad results'))
+      h('div', { class: 'toolbar-end' }, h('button', { class: 'btn', type: 'button', onclick: () => openAdModal('') }, icon('plus', 15), 'Add ad results'))
     ),
     !st.ads.length
       ? h('div', { class: 'empty' }, h('p', null, 'No ad results yet. Type the spend and the leads from Meta Ads Manager, for 1 day or 1 week. The tracker shows the cost per lead for each campaign'), h('button', { class: 'btn btn-primary', type: 'button', onclick: () => openAdModal('') }, 'Log the first results'))
@@ -7379,17 +7461,17 @@ function viewAds() {
                   h(
                     'table',
                     { class: 'data-table' },
-                    h('thead', null, h('tr', null, h('th', null, 'Date'), h('th', null, 'Campaign'), h('th', null, 'Platform'), h('th', null, 'Client'), h('th', { class: 'th-num' }, 'Spent'), h('th', { class: 'th-num' }, 'Leads'), h('th', { class: 'th-num' }, 'Cost per lead'), h('th', { class: 'th-num' }, 'Clicks'), h('th', { class: 'th-num' }, 'Sales'), h('th', null, 'By'))),
+                    h('thead', null, h('tr', null, h('th', null, 'Date'), h('th', null, 'Campaign'), h('th', null, 'Platform'), h('th', null, 'Client'), h('th', { class: 'th-num' }, 'Spent'), h('th', { class: 'th-num' }, 'Leads'), h('th', { class: 'th-num' }, 'Cost per lead'), h('th', { class: 'th-num' }, 'Clicks'), h('th', { class: 'th-num' }, 'Sales'), h('th', null, 'By'), h('th', { class: 'th-actions' }, h('span', { class: 'sr-only' }, 'Delete')))),
                     h(
                       'tbody',
                       null,
                       rows.map((a) => {
                         const c = findClient(a.clientId);
                         const p = findPerson(a.ownerId);
-                        return h('tr', { class: 'is-click', tabindex: 0, role: 'button', 'aria-label': 'Edit ad results of ' + a.campaign, onclick: () => openAdModal(a.id), onkeydown: (e) => { if (e.key === 'Enter') openAdModal(a.id); } }, h('td', { class: 'num nowrap cell-muted' }, fmtShort(a.date, y)), h('td', { class: 'cell-strong' }, a.campaign), h('td', null, platformLabel(a.platform)), h('td', null, c ? h('span', { class: 'cell-main' }, clientDot(c), c.name) : h('span', { class: 'cell-muted' }, '-')), h('td', { class: 'td-num num' }, money(a.spend, sym)), h('td', { class: 'td-num num' }, a.leads), h('td', { class: 'td-num num' }, cpl(a)), h('td', { class: 'td-num num cell-muted' }, a.clicks || '-'), h('td', { class: 'td-num num' }, a.sales || '-'), h('td', null, p ? avatar(p, 20) : null));
+                        return h('tr', { class: 'is-click', tabindex: 0, role: 'button', 'aria-label': 'Edit ad results of ' + a.campaign, onclick: () => openAdModal(a.id), onkeydown: (e) => { if (e.key === 'Enter') openAdModal(a.id); } }, h('td', { class: 'num nowrap cell-muted' }, fmtShort(a.date, y)), h('td', { class: 'cell-strong' }, a.campaign), h('td', null, platformLabel(a.platform)), h('td', null, c ? h('span', { class: 'cell-main' }, clientDot(c), c.name) : h('span', { class: 'cell-muted' }, '-')), h('td', { class: 'td-num num' }, money(a.spend, sym)), h('td', { class: 'td-num num' }, a.leads), h('td', { class: 'td-num num' }, cpl(a)), h('td', { class: 'td-num num cell-muted' }, a.clicks || '-'), h('td', { class: 'td-num num' }, a.sales || '-'), h('td', null, p ? avatar(p, 20) : null), h('td', { class: 'td-actions' }, deleteButton('Delete ad results of ' + a.campaign, () => deleteAd(a.id))));
                       })
                     ),
-                    h('tfoot', null, h('tr', null, h('td', { colspan: 4 }, rows.length + (rows.length === 1 ? ' entry' : ' entries')), h('td', { class: 'td-num num' }, money(tot.spend, sym)), h('td', { class: 'td-num num' }, tot.leads), h('td', { class: 'td-num num' }, tot.leads > 0 ? money(tot.spend / tot.leads, sym) : '-'), h('td', { class: 'td-num num' }, tot.clicks || '-'), h('td', { class: 'td-num num' }, tot.sales || '-'), h('td', null)))
+                    h('tfoot', null, h('tr', null, h('td', { colspan: 4 }, rows.length + (rows.length === 1 ? ' entry' : ' entries')), h('td', { class: 'td-num num' }, money(tot.spend, sym)), h('td', { class: 'td-num num' }, tot.leads), h('td', { class: 'td-num num' }, tot.leads > 0 ? money(tot.spend / tot.leads, sym) : '-'), h('td', { class: 'td-num num' }, tot.clicks || '-'), h('td', { class: 'td-num num' }, tot.sales || '-'), h('td', null), h('td', null)))
                   )
                 )
               : h('div', { class: 'empty empty-sm' }, h('p', null, 'No ad results in this selection'))
@@ -7443,7 +7525,8 @@ function tallyCard(date, td) {
         { class: 'cal-nav' },
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Day before', onclick: () => setUi({ salesDate: addDays(date, -1) }) }, icon('chevronLeft', 16)),
         h('button', { class: 'btn btn-sm', type: 'button', disabled: date === td, onclick: () => setUi({ salesDate: '' }) }, 'Today'),
-        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Day after', disabled: date >= td, onclick: () => setUi({ salesDate: addDays(date, 1) }) }, icon('chevronRight', 16))
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Day after', disabled: date >= td, onclick: () => setUi({ salesDate: addDays(date, 1) }) }, icon('chevronRight', 16)),
+        shown.leads || shown.contacted || shown.booked || shown.closed || shown.value || shown.note ? h('button', { class: 'btn btn-sm btn-danger-ghost', type: 'button', onclick: () => deleteSalesDay(date) }, icon('trash', 13), 'Clear day') : null
       )
     ),
     h(
@@ -7524,14 +7607,14 @@ function viewSales() {
           h(
             'table',
             { class: 'data-table' },
-            h('thead', null, h('tr', null, h('th', null, 'Day'), h('th', { class: 'th-num' }, 'Leads'), h('th', { class: 'th-num' }, 'Contacted'), h('th', { class: 'th-num' }, 'Booked'), h('th', { class: 'th-num' }, 'Closed'), h('th', { class: 'th-num' }, 'Close rate'), h('th', { class: 'th-num' }, 'Sales value'))),
+            h('thead', null, h('tr', null, h('th', null, 'Day'), h('th', { class: 'th-num' }, 'Leads'), h('th', { class: 'th-num' }, 'Contacted'), h('th', { class: 'th-num' }, 'Booked'), h('th', { class: 'th-num' }, 'Closed'), h('th', { class: 'th-num' }, 'Close rate'), h('th', { class: 'th-num' }, 'Sales value'), h('th', { class: 'th-actions' }, h('span', { class: 'sr-only' }, 'Clear')))),
             h(
               'tbody',
               null,
               days
                 .slice()
                 .reverse()
-                .map((d) => h('tr', { class: 'is-click' + (d.date === date ? ' is-selected' : ''), tabindex: 0, role: 'button', 'aria-label': 'Show the tally of ' + fmtLong(d.date), onclick: () => setUi({ salesDate: d.date }), onkeydown: (e) => { if (e.key === 'Enter') setUi({ salesDate: d.date }); } }, h('td', { class: 'nowrap' }, h('span', { class: 'cell-muted num' }, d.dow + ' '), h('span', { class: 'num' }, fmtShort(d.date, parts(td).y)), d.date === td ? h('span', { class: 'cell-flag is-quiet' }, 'today') : null), h('td', { class: 'td-num num' }, d.leads || '-'), h('td', { class: 'td-num num' }, d.contacted || '-'), h('td', { class: 'td-num num' }, d.booked || '-'), h('td', { class: 'td-num num' }, d.closed || '-'), h('td', { class: 'td-num num cell-muted' }, d.closeRate === null ? '-' : d.closeRate + '%'), h('td', { class: 'td-num num' }, d.value ? money(d.value, sym) : '-')))
+                .map((d) => h('tr', { class: 'is-click' + (d.date === date ? ' is-selected' : ''), tabindex: 0, role: 'button', 'aria-label': 'Show the tally of ' + fmtLong(d.date), onclick: () => setUi({ salesDate: d.date }), onkeydown: (e) => { if (e.key === 'Enter') setUi({ salesDate: d.date }); } }, h('td', { class: 'nowrap' }, h('span', { class: 'cell-muted num' }, d.dow + ' '), h('span', { class: 'num' }, fmtShort(d.date, parts(td).y)), d.date === td ? h('span', { class: 'cell-flag is-quiet' }, 'today') : null), h('td', { class: 'td-num num' }, d.leads || '-'), h('td', { class: 'td-num num' }, d.contacted || '-'), h('td', { class: 'td-num num' }, d.booked || '-'), h('td', { class: 'td-num num' }, d.closed || '-'), h('td', { class: 'td-num num cell-muted' }, d.closeRate === null ? '-' : d.closeRate + '%'), h('td', { class: 'td-num num' }, d.value ? money(d.value, sym) : '-'), h('td', { class: 'td-actions' }, d.leads || d.contacted || d.booked || d.closed || d.value ? deleteButton('Clear the tally of ' + fmtLong(d.date), () => deleteSalesDay(d.date)) : null)))
             )
           )
         )
@@ -7544,6 +7627,8 @@ function viewSales() {
 // Sheets screen: a full spreadsheet inside the tracker, for free-form work (commission tracker, budgets, lists).
 // The engine is Univer (open source, Apache-2.0). It is large, so it loads from the public npm CDN
 // only when this screen opens. The tracker works without it.
+
+
 
 
 
@@ -7629,55 +7714,14 @@ function loadUniver() {
 
 // ---------- Workbook storage ----------
 
-/** The first workbook: a commission tracker and a bills list, with live formulas. */
-function sampleBook() {
-  const head = { bl: 1 };
-  const toCells = (rows, boldRows) => {
-    const out = {};
-    rows.forEach((row, r) => {
-      out[r] = {};
-      row.forEach((v, c) => {
-        if (v === '') return;
-        const cell = typeof v === 'string' && v[0] === '=' ? { f: v } : { v };
-        if (boldRows.indexOf(r) !== -1) cell.s = head;
-        out[r][c] = cell;
-      });
-    });
-    return out;
-  };
-  const commission = [
-    ['Commission tracker', '', '', '', '', ''],
-    ['Month', 'Client', 'Deal', 'Deal value ($)', 'Rate', 'Commission ($)'],
-    ['Nov 2026', 'Glow Skincare', 'Launch campaign', 4800, 0.1, '=D3*E3'],
-    ['Nov 2026', 'Fitlab', '30-day challenge', 3200, 0.1, '=D4*E4'],
-    ['Nov 2026', 'Kedai Kopi Aman', 'Hari Raya campaign', 1200, 0.08, '=D5*E5'],
-    ['Dec 2026', 'Rumah Batik', 'Rebrand (proposal)', 6500, 0.1, '=D6*E6'],
-    ['', '', 'Total', '=SUM(D3:D6)', '', '=SUM(F3:F6)'],
-  ];
-  const bills = [
-    ['Monthly bills', '', ''],
-    ['Item', 'Amount ($)', 'Due day'],
-    ['Canva Pro', 18, 5],
-    ['Adobe Creative Cloud', 62, 5],
-    ['Meta Verified', 15, 5],
-    ['Freelancer: video editor', 600, 30],
-    ['Freelancer: designer', 450, 30],
-    ['Total', '=SUM(B3:B7)', ''],
-  ];
-  const widths = (list) => {
-    const o = {};
-    list.forEach((w, i) => (o[i] = { w }));
-    return o;
-  };
+/** The first workbook: 1 empty sheet. */
+function blankBook() {
   return {
     id: 'zt-book',
     name: 'Tracker sheets',
-    sheetOrder: ['commission', 'bills'],
+    sheetOrder: ['sheet1'],
     styles: {},
-    sheets: {
-      commission: { id: 'commission', name: 'Commission', rowCount: 200, columnCount: 14, cellData: toCells(commission, [0, 1, 6]), columnData: widths([100, 170, 200, 120, 70, 130]) },
-      bills: { id: 'bills', name: 'Bills', rowCount: 200, columnCount: 10, cellData: toCells(bills, [0, 1, 7]), columnData: widths([220, 110, 90]) },
-    },
+    sheets: { sheet1: { id: 'sheet1', name: 'Sheet 1', rowCount: 200, columnCount: 14, cellData: {} } },
   };
 }
 
@@ -7762,7 +7806,7 @@ function mountUniver(host, snapshot) {
   univer.registerPlugin(window.UniverSheetsNumfmt.UniverSheetsNumfmtPlugin);
   univer.registerPlugin(window.UniverSheetsNumfmtUi.UniverSheetsNumfmtUIPlugin);
   const api = window.UniverCoreFacade.FUniver.newAPI(univer);
-  api.createWorkbook(snapshot || sampleBook());
+  api.createWorkbook(snapshot || blankBook());
   sheet.univer = univer;
   sheet.api = api;
   sheet.off = api.addEvent(api.Event.CommandExecuted, (e) => {
@@ -7787,7 +7831,8 @@ function startSheet() {
       mountUniver(sheet.host, book);
       sheet.status = 'ready';
       sheet.host.classList.add('is-ready');
-      setSheetLabel(book ? 'Saved' : 'Sample sheet. Changes save by themselves.', 'ok');
+      refresh();
+      setSheetLabel(book ? 'Saved' : 'New sheet. Changes save by themselves.', 'ok');
     })
     .catch((e) => {
       if (run !== sheet.run) return;
@@ -7825,6 +7870,47 @@ function closeSheets() {
   sheet.status = 'idle';
 }
 
+// ---------- Add and delete a sheet ----------
+
+function activeBook() {
+  return sheet.status === 'ready' && sheet.api ? sheet.api.getActiveWorkbook() : null;
+}
+
+function addSheet() {
+  const wb = activeBook();
+  if (!wb) return;
+  const names = wb.getSheets().map((x) => x.getSheetName());
+  let n = names.length + 1;
+  while (names.indexOf('Sheet ' + n) !== -1) n++;
+  const ws = wb.insertSheet ? wb.insertSheet('Sheet ' + n) : wb.create('Sheet ' + n, 200, 14);
+  if (ws && wb.setActiveSheet) wb.setActiveSheet(ws);
+  saveSheetNow();
+  toast('Sheet ' + n + ' added');
+}
+
+function deleteSheet() {
+  const wb = activeBook();
+  if (!wb) return;
+  const ws = wb.getActiveSheet();
+  const name = ws.getSheetName();
+  if (wb.getSheets().length < 2) {
+    // A workbook needs 1 sheet. The last sheet is made empty in place of a delete.
+    confirmDelete('Clear "' + name + '"?', 'This is the last sheet, so it stays. All its cells will be cleared.', () => {
+      const range = ws.getRange(0, 0, ws.getMaxRows(), ws.getMaxColumns());
+      if (range.clear) range.clear();
+      else range.clearContent();
+      saveSheetNow();
+      toast('Sheet cleared');
+    });
+    return;
+  }
+  confirmDelete('Delete "' + name + '"?', 'The sheet and all its cells will be deleted.', () => {
+    wb.deleteSheet(ws);
+    saveSheetNow();
+    toast('Sheet deleted');
+  });
+}
+
 function viewSheets() {
   // The host element stays the same between redraws, so the spreadsheet is not rebuilt.
   if (!sheet.host) sheet.host = h('div', { class: 'sheet-host' }, h('p', { class: 'sheet-wait' }, 'Loading the spreadsheet engine. The first time takes some seconds (about 3 MB).'));
@@ -7838,7 +7924,7 @@ function viewSheets() {
       'div',
       { class: 'toolbar' },
       h('p', { class: 'sheet-intro' }, 'A spreadsheet for free-form work: commission, budgets, lists. Formulas work. ', app.mode === 'google' ? 'It saves to your Google Sheet file.' : 'In this demo it saves in this browser.'),
-      h('div', { class: 'toolbar-end' }, sheet.label)
+      h('div', { class: 'toolbar-end' }, sheet.label, h('button', { class: 'btn btn-sm', type: 'button', disabled: sheet.status !== 'ready', onclick: addSheet }, icon('plus', 14), 'Add sheet'), h('button', { class: 'btn btn-sm btn-danger-ghost', type: 'button', disabled: sheet.status !== 'ready', onclick: deleteSheet }, icon('trash', 14), 'Delete sheet'))
     ),
     failed
       ? h(
@@ -8107,7 +8193,7 @@ function topBar(att) {
       canUndo() ? h('button', { class: 'icon-btn', type: 'button', title: 'Undo the last change', 'aria-label': 'Undo the last change', onclick: undo }, icon('undo', 16)) : null,
       h('button', { class: 'icon-btn bell-btn', type: 'button', 'aria-label': att.length + ' tasks need attention', 'aria-haspopup': 'dialog', onclick: (e) => bellMenu(e.currentTarget, att) }, icon('bell', 17), att.length ? h('span', { class: 'bell-count' }, att.length > 9 ? '9+' : att.length) : null),
       h('button', { class: 'me-btn', type: 'button', 'aria-label': 'Current person: ' + (me ? me.name : 'none'), 'aria-haspopup': 'menu', onclick: (e) => meMenu(e.currentTarget) }, avatar(me, 26)),
-      h('button', { class: 'btn btn-primary', type: 'button', onclick: () => openNewTask({}) }, icon('plus', 15), h('span', { class: 'btn-text' }, 'New task'))
+      route.id === 'tasks' ? null : h('button', { class: 'btn btn-primary', type: 'button', title: 'New task', 'aria-label': 'New task', onclick: () => openNewTask({}) }, icon('plus', 15), h('span', { class: 'btn-text' }, 'New task'))
     )
   );
 }
