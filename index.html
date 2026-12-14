@@ -850,6 +850,11 @@ button.finding:hover { background: var(--raised); }
   * { transition: none !important; }
 }
 
+/* Go live steps in Settings (version 5) */
+.set-steps { margin: 4px 0 12px; padding-left: 20px; display: grid; gap: 6px; }
+.set-steps li { line-height: 1.5; }
+.boot .btn-row { justify-content: center; margin-top: 12px; }
+
 </style>
 </head>
 <body>
@@ -2641,6 +2646,115 @@ function removeSampleSheets(book) {
   return Object.assign({}, book, { sheetOrder: keep, sheets });
 }
 
+// ---- core/merge.js ----
+// Merge backup files from more than 1 browser into 1 state (14 Dec 2026).
+// Why: the demo saves data in each browser. Zulfadli and his brother each have their own copy.
+// Before the live (Google Sheet) version starts, their backups are merged into 1 file and imported 1 time.
+// Pure functions only: no DOM, no storage, no network.
+
+
+
+const MERGE_LISTS = ['tasks', 'events', 'lapses', 'clients', 'invoices', 'expenses', 'notes', 'ads'];
+const MERGE_SALES_FIELDS = ['leads', 'contacted', 'booked', 'closed', 'value'];
+
+function mergeStamp(r) {
+  return String((r && (r.updatedAt || r.createdAt)) || '');
+}
+
+/** Join lists by id. The first copy of an id stays, unless a later copy has a newer updatedAt or createdAt. */
+function mergeUnionById(lists, newer) {
+  const byId = new Map();
+  const order = [];
+  lists.forEach((list) => {
+    (list || []).forEach((r) => {
+      if (!r || !r.id) return;
+      if (!byId.has(r.id)) {
+        byId.set(r.id, r);
+        order.push(r.id);
+      } else if (newer && mergeStamp(r) > mergeStamp(byId.get(r.id))) {
+        byId.set(r.id, r);
+      }
+    });
+  });
+  return order.map((id) => byId.get(id));
+}
+
+/** Sales tally: 1 record for each person for each day. When 2 browsers have the same day, keep the higher number of each field. */
+function mergeSales(lists) {
+  const byId = new Map();
+  const order = [];
+  lists.forEach((list) => {
+    (list || []).forEach((r) => {
+      if (!r || !r.id) return;
+      const old = byId.get(r.id);
+      if (!old) {
+        byId.set(r.id, Object.assign({}, r));
+        order.push(r.id);
+        return;
+      }
+      const next = Object.assign({}, old);
+      MERGE_SALES_FIELDS.forEach((k) => (next[k] = Math.max(Number(old[k]) || 0, Number(r[k]) || 0)));
+      if (!next.note && r.note) next.note = r.note;
+      byId.set(r.id, next);
+    });
+  });
+  return order.map((id) => byId.get(id));
+}
+
+/** Give a new Item ID to a task whose number is already used by another task. */
+function mergeFixItemIds(tasks) {
+  let max = 1000;
+  tasks.forEach((t) => {
+    const n = /^\d+$/.test(t.itemId || '') ? Number(t.itemId) : 0;
+    if (n > max) max = n;
+  });
+  const seen = new Set();
+  let changed = 0;
+  const out = tasks.map((t) => {
+    const key = String(t.itemId || '');
+    if (!key) return t;
+    if (!seen.has(key)) {
+      seen.add(key);
+      return t;
+    }
+    max += 1;
+    changed += 1;
+    seen.add(String(max));
+    return Object.assign({}, t, { itemId: String(max) });
+  });
+  return { tasks: out, changed };
+}
+
+/**
+ * Merge 2 or more tracker states (backup files) into 1.
+ * - Settings come from the first file.
+ * - People, groups and all records are joined by id. Records made on different browsers have different ids.
+ * - A record found in more than 1 file keeps its newest copy.
+ * - Item IDs that clash get a new number.
+ * Returns { state, report }.
+ */
+function mergeStates(states) {
+  const list = (states || []).filter((s) => s && Array.isArray(s.tasks));
+  if (!list.length) throw new Error('No backup to merge');
+  const first = list[0];
+  const merged = Object.assign({}, first, { settings: Object.assign({}, first.settings) });
+  merged.people = mergeUnionById(list.map((s) => s.people), false);
+  merged.groups = mergeUnionById(list.map((s) => s.groups), false);
+  MERGE_LISTS.forEach((k) => (merged[k] = mergeUnionById(list.map((s) => s[k]), true)));
+  merged.sales = mergeSales(list.map((s) => s.sales));
+  const fixed = mergeFixItemIds(merged.tasks);
+  merged.tasks = fixed.tasks;
+  const state = sanitizeState(merged);
+  const report = {
+    files: list.length,
+    tasksIn: list.map((s) => (s.tasks || []).length),
+    tasksOut: state.tasks.length,
+    people: state.people.map((p) => p.name),
+    itemIdsChanged: fixed.changed,
+  };
+  return { state, report };
+}
+
 // ---- src/dom.js ----
 // Small DOM helpers. Text always goes in through textContent, never innerHTML, so user text cannot run as code.
 
@@ -2770,6 +2884,12 @@ function initials(name) {
 // Two storage adapters exist:
 //   local  - the browser's localStorage. Used for the demo and for offline use on one device.
 //   google - a Google Sheet through Google Apps Script. Used for the shared, live version.
+// The google adapter has 2 transports:
+//   gas  - the page runs inside Google (google.script.run).
+//   http - the page runs anywhere (for example GitHub Pages) and calls the Apps Script web app with fetch.
+//          The connect link (#connect=1&u=<web app URL>&k=<access key>) is saved once in this browser.
+// Safety: in google mode the browser data (zt.state.v1) is never written or deleted. A copy is also kept in zt.safety.v1.
+
 
 
 
@@ -2780,6 +2900,12 @@ const LS_UI = 'zt.ui.v1';
 const LS_SHEET_BOOK = 'zt.book.v1';
 // Set after the one-time removal of the sample data (version 4). It is not set again, so later records are safe.
 const LS_CLEAN = 'zt.clean.v4';
+// The saved connection to the shared tracker: { u, k, at }.
+const LS_CONN = 'zt.conn.v1';
+// A copy of the browser data, made when the browser connects. { at, state }.
+const LS_SAFETY = 'zt.safety.v1';
+// The connections for which the question "add the tasks of this browser?" was answered.
+const LS_ASKED = 'zt.asked.v1';
 
 /** Data that the Google backend puts in the page. Empty in the demo. */
 function readBoot() {
@@ -2815,6 +2941,9 @@ const app = {
   },
   boot: readBoot(),
   mode: 'local', // 'local' or 'google'
+  transport: '', // 'gas' or 'http' (google mode only)
+  conn: null, // { u, k } in http transport
+  localSaved: null, // the browser data before the connection (http transport), for the one-time copy to the shared tracker
   memoryOnly: false,
   sync: { status: 'idle', lastSaved: '', error: '', rev: 0, pending: 0 },
   loaded: false,
@@ -2979,9 +3108,29 @@ function gasCall(name, args) {
   });
 }
 
+function httpCall(name, args) {
+  const conn = app.conn;
+  return fetch(conn.u, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: name, token: conn.k, args: args || [] }) })
+    .then((res) => {
+      if (!res.ok) throw new Error('The server answered ' + res.status + '.');
+      return res.text();
+    })
+    .then((text) => {
+      let j;
+      try {
+        j = JSON.parse(text);
+      } catch (e) {
+        throw new Error('The server did not answer. Check that the web app is deployed with access "Anyone".');
+      }
+      if (!j || !j.ok) throw new Error((j && j.error) || 'The server refused the request.');
+      return j.result;
+    });
+}
+
 /** Call a backend function. The access key of this user goes with every call. */
 function backend(name, ...args) {
   if (app.mode !== 'google') return Promise.reject(new Error('This action needs the Google connection.'));
+  if (app.transport === 'http') return httpCall(name, args);
   return gasCall(name, [app.boot.token].concat(args));
 }
 
@@ -3061,19 +3210,32 @@ function startStore() {
     /* no hash in this host */
   }
   const hasGoogle = !!(app.boot && app.boot.token && window.google && window.google.script && window.google.script.run);
-  if (hasGoogle) {
+  if (!hasGoogle) {
+    try {
+      readConnectLink();
+    } catch (e) {
+      /* no hash in this host */
+    }
+    app.conn = savedConn();
+  }
+  if (hasGoogle || app.conn) {
     app.mode = 'google';
+    app.transport = hasGoogle ? 'gas' : 'http';
     app.sync.status = 'loading';
+    if (app.conn) keepSafetyCopy();
     return backend('apiLoad').then((res) => {
       const parsed = typeof res.state === 'string' ? JSON.parse(res.state) : res.state;
       app.state = sanitizeState(parsed);
       app.sync.rev = res.rev || 0;
       app.sync.status = 'saved';
+      if (app.conn) {
+        app.boot = { token: app.conn.k, me: res.me || '', url: shareLink(app.conn), feed: app.conn.u + '?ics=' + app.conn.k, ai: !!res.ai, lastDigest: res.lastDigest || '' };
+      }
       applyScopeFilters();
       app.loaded = true;
       setInterval(() => {
         if (!document.hidden) pollBackend();
-      }, 45000);
+      }, app.conn ? 20000 : 45000);
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) pollBackend();
       });
@@ -3130,6 +3292,177 @@ function cleanSampleBook() {
     else window.localStorage.removeItem(LS_SHEET_BOOK);
   } catch (e) {
     /* keep a workbook that does not parse */
+  }
+}
+
+// ---------- Connection to the shared tracker (http transport) ----------
+
+/** True for a web app address of Google Apps Script. A local test server on this computer is also accepted. */
+function validServerUrl(u) {
+  const s = String(u || '');
+  return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]{10,}\/exec$/.test(s) || /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}\/exec$/.test(s);
+}
+
+/** Read a connect link: #connect=1&u=<web app URL>&k=<key>, or the same text pasted. Returns { u, k } or null. */
+function parseConnectLink(text) {
+  const s = String(text || '').trim();
+  const i = s.indexOf('connect=1');
+  if (i === -1) return null;
+  const params = {};
+  s.slice(i).split('&').forEach((pair) => {
+    const j = pair.indexOf('=');
+    if (j > 0) {
+      try {
+        params[pair.slice(0, j)] = decodeURIComponent(pair.slice(j + 1));
+      } catch (e) {
+        /* skip a damaged part */
+      }
+    }
+  });
+  const u = params.u || '';
+  const k = params.k || '';
+  if (!validServerUrl(u) || !/^[A-Za-z0-9]{32,128}$/.test(k)) return null;
+  return { u, k };
+}
+
+/** The link that opens this page and connects it. */
+function shareLink(conn) {
+  const base = String(window.location.href).split('#')[0];
+  return base + '#connect=1&u=' + encodeURIComponent(conn.u) + '&k=' + conn.k;
+}
+
+function savedConn() {
+  const raw = lsGet(LS_CONN);
+  if (!raw) return null;
+  try {
+    const c = JSON.parse(raw);
+    return c && validServerUrl(c.u) && /^[A-Za-z0-9]{32,128}$/.test(c.k || '') ? { u: c.u, k: c.k } : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** A connect link in the address: save it, then take it out of the address bar. */
+function readConnectLink() {
+  const hash = String(window.location.hash || '');
+  if (hash.indexOf('connect=1') === -1) return;
+  const conn = parseConnectLink(hash);
+  if (conn) lsSet(LS_CONN, JSON.stringify({ u: conn.u, k: conn.k, at: new Date().toISOString() }));
+  try {
+    window.history.replaceState(null, '', String(window.location.href).split('#')[0]);
+  } catch (e) {
+    /* some hosts block this */
+  }
+}
+
+/** Connect this browser with a pasted link. The page loads again. Returns false when the link is not valid. */
+function connectWith(text) {
+  const conn = parseConnectLink(text);
+  if (!conn) return false;
+  lsSet(LS_CONN, JSON.stringify({ u: conn.u, k: conn.k, at: new Date().toISOString() }));
+  window.location.reload();
+  return true;
+}
+
+/** Stop the connection in this browser. The browser data from before comes back. */
+function disconnect() {
+  try {
+    window.localStorage.removeItem(LS_CONN);
+  } catch (e) {
+    /* ignore */
+  }
+  window.location.reload();
+}
+
+/** The browser data that this browser had before the connection, if it has records. */
+function readLocalState() {
+  const raw = lsGet(LS_STATE);
+  if (!raw) return null;
+  try {
+    return sanitizeState(JSON.parse(raw));
+  } catch (e) {
+    return null;
+  }
+}
+
+function recordCount(st) {
+  return ['tasks', 'events', 'lapses', 'clients', 'invoices', 'expenses', 'notes', 'ads', 'sales'].reduce((n, k) => n + (st[k] || []).length, 0);
+}
+
+/** Copy the browser data to zt.safety.v1 before the first load from the server. The copy is made again only when the data changed. */
+function keepSafetyCopy() {
+  const raw = lsGet(LS_STATE);
+  if (!raw) return;
+  const old = lsGet(LS_SAFETY);
+  try {
+    if (old && JSON.parse(old).raw === raw) return;
+  } catch (e) {
+    /* make a new copy */
+  }
+  lsSet(LS_SAFETY, JSON.stringify({ at: new Date().toISOString(), raw }));
+}
+
+function askedKey() {
+  return app.conn ? app.conn.u + '|' + app.conn.k.slice(0, 12) : '';
+}
+
+/**
+ * The records of this browser that the shared tracker does not have yet.
+ * Returns { count, tasks } or null. Only in the http transport.
+ */
+function localExtra() {
+  if (app.transport !== 'http') return null;
+  const local = readLocalState();
+  if (!local || !recordCount(local)) return null;
+  const merged = mergeStates([app.state, local]).state;
+  // Only additions and newer copies. Nothing on the server is deleted, and the settings of the server stay.
+  const ops = diffState(app.state, merged).filter((op) => op.op === 'put' && op.c !== 'settings');
+  const tasks = ops.filter((op) => op.c === 'tasks').length;
+  return ops.length ? { count: ops.length, tasks, merged } : null;
+}
+
+/** True when this browser still has to answer the question about its own records. */
+function shouldAskLocal() {
+  if (app.transport !== 'http') return false;
+  const raw = lsGet(LS_ASKED);
+  let asked = [];
+  try {
+    asked = raw ? JSON.parse(raw) : [];
+  } catch (e) {
+    asked = [];
+  }
+  return asked.indexOf(askedKey()) === -1 && !!localExtra();
+}
+
+/** Remember the answer, so the question does not come back. Settings keeps a button for later. */
+function markAskedLocal() {
+  let asked = [];
+  try {
+    asked = JSON.parse(lsGet(LS_ASKED) || '[]');
+  } catch (e) {
+    asked = [];
+  }
+  if (asked.indexOf(askedKey()) === -1) asked.push(askedKey());
+  lsSet(LS_ASKED, JSON.stringify(asked));
+}
+
+/** Add the records of this browser to the shared tracker. Nothing is deleted. Returns the number of tasks added or changed. */
+function addLocalToShared() {
+  const extra = localExtra();
+  markAskedLocal();
+  if (!extra) return 0;
+  commit(extra.merged, { noUndo: true });
+  return extra.tasks;
+}
+
+/** The safety copy, as a backup file text, or ''. */
+function safetyCopyText() {
+  const raw = lsGet(LS_SAFETY);
+  if (!raw) return lsGet(LS_STATE) || '';
+  try {
+    return JSON.parse(raw).raw || '';
+  } catch (e) {
+    return '';
   }
 }
 
@@ -6333,6 +6666,58 @@ function removePerson(p) {
   }, true);
 }
 
+function saveSafetyCopy() {
+  const text = safetyCopyText();
+  if (!text) {
+    toast('This browser has no old data.');
+    return;
+  }
+  const ok = downloadText('task-tracker-browser-copy-' + today() + '.json', text, 'application/json');
+  if (ok !== 'shown') toast(ok ? 'Old browser data saved as a file.' : 'This browser blocked the download.');
+}
+
+/** The steps to go live, in the app itself, so the owner can do them without help. */
+function goLiveSteps() {
+  const steps = [
+    'Save a backup first: Settings > Save backup (above). Keep the file.',
+    'On a computer, sign in to your Gmail. Open the template link from Fan and select "Make a copy". (No template link: open sheets.new, then Extensions > Apps Script, and paste the file Code.gs and the file Core.gs.)',
+    'Reload the Sheet. Select the menu Tracker > 1. Set up. Allow the permissions. Google shows "Google hasn\u2019t verified this app": select Advanced > Go to Task Tracker (unsafe) > Allow. This is normal for your own script.',
+    'Select Extensions > Apps Script, then Deploy > New deployment > Web app. Set Execute as: Me. Set Who has access: Anyone. Select Deploy.',
+    'Back in the Sheet, select Tracker > 2. Show access links. Open your own link on this device. Send the other link to your brother by a private message.',
+    'Each person opens his own link 1 time on each phone and computer. The tracker asks to add the old tasks of that browser. Select Add them.',
+  ];
+  return h('ol', { class: 'set-steps' }, steps.map((t) => h('li', { class: 'set-hint' }, t)));
+}
+
+function connectionBlock() {
+  if (app.mode === 'google' && app.transport === 'http') {
+    const extra = localExtra();
+    return h(
+      'div',
+      null,
+      h('p', { class: 'set-hint set-foot' }, 'Shared tracker: on. Changes save to the Google Sheet of the owner. The other person sees them in less than 1 minute.'),
+      extra
+        ? h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('span', { class: 'set-label' }, 'Old tasks in this browser'), h('p', { class: 'set-hint' }, (extra.tasks === 1 ? '1 task' : extra.tasks + ' tasks') + ' from before are not in the shared tracker yet. Nothing is deleted.')), h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { const n = addLocalToShared(); toast(n + ' tasks added.'); } }, 'Add them'))
+        : null,
+      h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('span', { class: 'set-label' }, 'Old browser data'), h('p', { class: 'set-hint' }, 'The data of this browser from before the connection. It stays here, unchanged.')), h('button', { class: 'btn btn-sm', type: 'button', onclick: saveSafetyCopy }, icon('download', 14), 'Save as file')),
+      h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('span', { class: 'set-label' }, 'Stop on this browser'), h('p', { class: 'set-hint' }, 'This browser goes back to its own data. The shared tracker stays as it is.')), h('button', { class: 'btn btn-sm btn-danger-ghost', type: 'button', onclick: () => confirmModal('Stop the shared tracker on this browser?', 'To connect again later, open your personal link again.', 'Stop', disconnect, true) }, 'Disconnect'))
+    );
+  }
+  if (app.mode === 'google') return h('p', { class: 'set-hint set-foot' }, 'Connected to Google. Changes save to the Sheet, and the other person sees them in less than 1 minute.');
+  const input = h('input', { class: 'input mono-input', type: 'text', placeholder: 'Paste your personal link here', 'aria-label': 'Personal link' });
+  const tryConnect = () => {
+    if (!connectWith(input.value)) toast('This is not a valid personal link. Copy it again from Tracker > 2. Show access links.');
+  };
+  return h(
+    'div',
+    null,
+    h('p', { class: 'set-hint set-foot' }, app.memoryOnly ? 'This browser does not let the page save data. Changes are lost when you close the page.' : 'Not shared yet: the data is in this browser only. Another person or device does not see it.'),
+    h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('span', { class: 'set-label' }, 'Go live (share with your team)'), h('p', { class: 'set-hint' }, 'About 10 minutes, 1 time, on a computer. Free. The data goes to a Google Sheet in your own Gmail.'))),
+    goLiveSteps(),
+    h('div', { class: 'feed-box' }, input, h('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: tryConnect }, 'Connect'))
+  );
+}
+
 function viewSettings() {
   const st = app.state;
   const google = app.mode === 'google';
@@ -6424,8 +6809,8 @@ function viewSettings() {
         h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('span', { class: 'set-label' }, 'Tasks as a spreadsheet'), h('p', { class: 'set-hint' }, 'A CSV file that opens in Excel or Google Sheets.')), h('button', { class: 'btn btn-sm', type: 'button', onclick: exportTasksCsv }, icon('download', 14), 'Export CSV')),
         h('div', { class: 'set-row' }, h('div', { class: 'set-text' }, h('span', { class: 'set-label' }, 'Delete all records'), h('p', { class: 'set-hint' }, 'Start again with an empty tracker. Save a backup first.')), h('button', { class: 'btn btn-sm btn-danger-ghost', type: 'button', onclick: startEmpty }, 'Delete all records')),
         h('h3', { class: 'set-sub' }, 'Connection'),
-        h('p', { class: 'set-hint set-foot' }, google ? 'Connected to Google. Changes save to the Sheet, and the other person sees them in less than 1 minute.' : app.memoryOnly ? 'This browser does not let the page save data. Changes are lost when you close the page.' : 'Not connected. To share with another person and to get the morning email, the tracker must be installed on a Google Sheet. The setup guide has the steps.'),
-        h('p', { class: 'set-hint set-foot' }, 'Task Tracker v0.1')
+        connectionBlock(),
+        h('p', { class: 'set-hint set-foot' }, 'Task Tracker v5 (14 Dec 2026)')
       )
     )
   );
@@ -7999,7 +8384,7 @@ function syncLabel() {
   if (app.mode === 'google') {
     if (s.status === 'saving') return { text: 'Saving...', tone: '' };
     if (s.status === 'error') return { text: 'Not saved. Retrying.', tone: 'bad' };
-    return { text: 'Saved to Google', tone: 'ok' };
+    return { text: app.transport === 'http' ? 'Shared: saved' : 'Saved to Google', tone: 'ok' };
   }
   if (app.memoryOnly) return { text: 'Demo: not saved', tone: 'warn' };
   return { text: 'Demo: saved in this browser', tone: '' };
@@ -8263,7 +8648,16 @@ function draw() {
   if (route.id !== 'sheets') closeSheets();
   clear(root);
   if (!app.loaded) {
-    root.appendChild(h('div', { class: 'boot' }, h('p', null, app.sync.error ? 'The tracker did not load: ' + app.sync.error : 'Loading the tracker...')));
+    const failedShared = app.sync.error && app.transport === 'http';
+    root.appendChild(
+      h(
+        'div',
+        { class: 'boot' },
+        h('p', null, app.sync.error ? 'The tracker did not load: ' + app.sync.error : app.transport === 'http' ? 'Loading the shared tracker...' : 'Loading the tracker...'),
+        failedShared ? h('p', null, 'Check the internet connection, then try again. Your tasks are safe in the Google Sheet.') : null,
+        failedShared ? h('div', { class: 'btn-row' }, h('button', { class: 'btn btn-primary', type: 'button', onclick: () => window.location.reload() }, 'Try again'), h('button', { class: 'btn', type: 'button', onclick: disconnect }, 'Use this browser only')) : null
+      )
+    );
     return;
   }
   const drawer = taskDrawer();
@@ -8307,6 +8701,32 @@ function scheduleDraw() {
   drawTimer = setTimeout(runDraw, 50);
 }
 
+/** After the first connection: offer to add the records of this browser to the shared tracker. 1 time for each connection. */
+function askLocalOnce() {
+  if (!shouldAskLocal()) return;
+  const extra = localExtra();
+  openModal({
+    title: 'Add the tasks of this browser?',
+    body: h(
+      'div',
+      null,
+      h('p', { class: 'modal-text' }, 'This browser has ' + (extra.tasks === 1 ? '1 task' : extra.tasks + ' tasks') + (extra.count > extra.tasks ? ' and ' + (extra.count - extra.tasks) + ' other records' : '') + ' from before the shared tracker. Add them, so that everyone sees them?'),
+      h('p', { class: 'modal-text' }, 'Nothing in the shared tracker is deleted. A copy of the old data stays in this browser. You can also do this later in Settings.')
+    ),
+    actions: [
+      { label: 'Not now', onclick: () => markAskedLocal() },
+      {
+        label: 'Add them',
+        kind: 'primary',
+        onclick: () => {
+          const n = addLocalToShared();
+          toast(n === 1 ? '1 task added to the shared tracker.' : n + ' tasks added to the shared tracker.');
+        },
+      },
+    ],
+  });
+}
+
 function boot() {
   root = document.getElementById('app');
   installOverlayHandlers();
@@ -8330,6 +8750,7 @@ function boot() {
   startStore()
     .then(() => {
       draw();
+      askLocalOnce();
     })
     .catch((err) => {
       app.sync.error = String((err && err.message) || err);
